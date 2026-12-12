@@ -3,10 +3,12 @@
 return array (
     'engine' => 'duckduckgo',
     'region' => 'cn-zh',
+    'bing_url' => 'https://cn.bing.com',
     'searxng_url' => '',
     'language' => 'zh-CN',
     'login_only' => true,
     'rate_limit' => 30,
+    'allow_cidrs' => array (),
     'cache_ttl' => 1800,
     'timeout' => 10,
     'max_bytes' => 2097152,

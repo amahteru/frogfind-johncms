@@ -7,7 +7,7 @@
 - 套用 JohnCMS 的页面模板和登录状态，输出符合 XHTML Mobile
 - 长文章自动分页，图片压缩成小图单独查看
 - 自动识别 GBK、GB2312 等编码并转成 UTF-8
-- 搜索源可替换，目前支持 DuckDuckGo 和自建的 SearXNG
+- 搜索源可替换，目前支持 DuckDuckGo、必应和自建的 SearXNG
 - 禁止访问内网和本机地址，按用户限速，结果缓存
 
 ## 安装
@@ -45,12 +45,14 @@ echo '<div class="menu"><a href="web/">网页搜索</a></div>';
 
 | 项 | 默认值 | 说明 |
 |---|---|---|
-| `engine` | `duckduckgo` | 搜索源：`duckduckgo` 或 `searxng` |
+| `engine` | `duckduckgo` | 搜索源：`duckduckgo`、`bing` 或 `searxng` |
 | `region` | `cn-zh` | DuckDuckGo 的地区 |
+| `bing_url` | `https://cn.bing.com` | 必应的地址 |
 | `searxng_url` | 空 | SearXNG 地址，需要在 SearXNG 设置里开启 `json` 格式 |
-| `language` | `zh-CN` | SearXNG 的搜索语言 |
+| `language` | `zh-CN` | 必应和 SearXNG 的搜索语言 |
 | `login_only` | `true` | 只对登录用户开放 |
 | `rate_limit` | `30` | 每个用户每分钟最多抓取几次，`0` 为不限 |
+| `allow_cidrs` | 空 | 放行的保留地址段。服务器用了 Clash 等代理的 fake-ip 模式时，域名都会解析到 `198.18.0.0/15`，需要在这里加上这一段 |
 | `cache_ttl` | `1800` | 缓存秒数 |
 | `timeout` | `10` | 抓取超时秒数 |
 | `max_bytes` | `2097152` | 网页最大字节数 |
@@ -60,7 +62,7 @@ echo '<div class="menu"><a href="web/">网页搜索</a></div>';
 | `image_quality` | `60` | 压缩后 JPEG 的质量 |
 | `user_agent` | 桌面版 Chrome | 抓取时使用的 User-Agent |
 
-DuckDuckGo 在中国大陆无法访问，服务器在大陆时请改用 SearXNG。
+DuckDuckGo 在中国大陆无法访问，并且经常把机房和代理的 IP 当成机器人拦截，这时请改用必应或 SearXNG。
 
 使用 nginx 时 `.htaccess` 不生效，请自行禁止访问 `cache/` 和 `vendor/`：
 

@@ -49,7 +49,10 @@ function web_url_form($url = '') {
 }
 
 function web_short_url($url) {
-    return mb_strimwidth(preg_replace('~^https?://(?:www\.)?~i', '', $url), 0, 48, '…', 'UTF-8');
+    $text = rawurldecode($url);
+    if (!mb_check_encoding($text, 'UTF-8'))
+        $text = $url;
+    return mb_strimwidth(preg_replace('~^https?://(?:www\.)?~i', '', $text), 0, 48, '…', 'UTF-8');
 }
 
 function web_cache_dir() {
@@ -113,9 +116,30 @@ function web_rate_ok() {
     return $ok;
 }
 
+function web_ip_in_cidr($ip, $cidr) {
+    list ($net, $bits) = array_pad(explode('/', $cidr, 2), 2, null);
+    $ip_bin = @inet_pton($ip);
+    $net_bin = @inet_pton($net);
+    if ($ip_bin === false || $net_bin === false || strlen($ip_bin) !== strlen($net_bin))
+        return false;
+    $bits = $bits === null ? strlen($ip_bin) * 8 : (int) $bits;
+    $bytes = intdiv($bits, 8);
+    if (strncmp($ip_bin, $net_bin, $bytes) !== 0)
+        return false;
+    if ($bits % 8 === 0)
+        return true;
+    $mask = chr((0xff << (8 - $bits % 8)) & 0xff);
+    return ($ip_bin[$bytes] & $mask) === ($net_bin[$bytes] & $mask);
+}
+
 function web_public_ip($ip) {
+    global $web;
     if (stripos($ip, '::ffff:') === 0 && filter_var(substr($ip, 7), FILTER_VALIDATE_IP, FILTER_FLAG_IPV4))
         $ip = substr($ip, 7);
+    foreach ((array) $web['allow_cidrs'] as $cidr) {
+        if (web_ip_in_cidr($ip, $cidr))
+            return true;
+    }
     $flags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | (defined('FILTER_FLAG_GLOBAL_RANGE') ? FILTER_FLAG_GLOBAL_RANGE : 0);
     if (filter_var($ip, FILTER_VALIDATE_IP, $flags) === false)
         return false;
@@ -304,7 +328,16 @@ function web_search($q, $next = '') {
         return $data;
     if (!web_rate_ok())
         return array ('error' => '请求太频繁，请稍后再试');
-    $data = $web['engine'] === 'searxng' ? web_search_searxng($q, $next) : web_search_duckduckgo($q, $next);
+    switch ($web['engine']) {
+        case 'bing':
+            $data = web_search_bing($q, $next);
+            break;
+        case 'searxng':
+            $data = web_search_searxng($q, $next);
+            break;
+        default:
+            $data = web_search_duckduckgo($q, $next);
+    }
     if (!isset ($data['error']))
         web_cache_set($key, $data);
     return $data;
@@ -312,7 +345,49 @@ function web_search($q, $next = '') {
 
 function web_engine_name() {
     global $web;
-    return $web['engine'] === 'searxng' ? 'SearXNG' : 'DuckDuckGo';
+    $names = array ('bing' => '必应', 'searxng' => 'SearXNG');
+    return $names[$web['engine']] ?? 'DuckDuckGo';
+}
+
+function web_bing_url($href) {
+    if (strpos($href, '/ck/a?') === false)
+        return $href;
+    parse_str((string) parse_url($href, PHP_URL_QUERY), $query);
+    $u = is_string($query['u'] ?? null) ? $query['u'] : '';
+    if (strncmp($u, 'a1', 2) !== 0)
+        return '';
+    return (string) base64_decode(strtr(substr($u, 2), '-_', '+/'));
+}
+
+function web_search_bing($q, $next) {
+    global $web;
+    $params = array ('q' => $q, 'setlang' => $web['language']);
+    $first = (int) $next;
+    if ($first > 1)
+        $params['first'] = $first;
+    $res = web_fetch(rtrim($web['bing_url'], '/') . '/search?' . http_build_query($params));
+    if (isset ($res['error']))
+        return $res;
+    if ($res['status'] !== 200)
+        return array ('error' => '搜索服务暂时拒绝了请求，请稍后再试');
+    $xp = new DOMXPath(web_dom($res['body']));
+    $results = array ();
+    foreach ($xp->query('//li[contains(concat(" ", normalize-space(@class), " "), " b_algo ")]') as $node) {
+        $a = $xp->query('.//h2//a', $node)->item(0);
+        if (!$a)
+            continue;
+        $url = web_bing_url($a->getAttribute('href'));
+        if (!preg_match('~^https?://~i', $url))
+            continue;
+        $snippet = $xp->query('.//div[contains(@class, "b_caption")]//p | .//p[contains(@class, "b_lineclamp")]', $node)->item(0);
+        $results[] = array (
+            'title' => trim(preg_replace('~\s+~u', ' ', $a->textContent)),
+            'url' => $url,
+            'snippet' => $snippet ? trim(preg_replace('~\s+~u', ' ', $snippet->textContent)) : ''
+        );
+    }
+    $more = $xp->query('//a[contains(@class, "sb_pagN")]')->length > 0;
+    return array ('results' => $results, 'next' => $results && $more ? (string) (max(1, $first) + 10) : '');
 }
 
 function web_search_duckduckgo($q, $next) {
@@ -427,6 +502,7 @@ function web_readable($res) {
         $html = $meta . $html;
     $title = '';
     $content = null;
+    $level = error_reporting(error_reporting() & ~E_DEPRECATED);
     try {
         $conf = new Configuration();
         $conf->setFixRelativeURLs(true)->setOriginalURL($res['url'])->setArticleByLine(false);
@@ -438,7 +514,12 @@ function web_readable($res) {
     catch (ParseException $e) {
         $content = null;
     }
+    finally {
+        error_reporting($level);
+    }
     $doc = web_dom($content ?? $html);
+    if ($content !== null && mb_strlen(trim(preg_replace('~\s+~u', ' ', $doc->textContent)), 'UTF-8') < 200)
+        $doc = web_dom($html);
     if ($title === '') {
         $node = $doc->getElementsByTagName('title')->item(0);
         $title = $node ? $node->textContent : '';
@@ -670,8 +751,11 @@ class web_renderer {
         $this->in_link = true;
         $this->children($node);
         $this->in_link = false;
-        if (trim(strip_tags(substr($this->line, $mark))) === '')
-            $this->line .= '[链接]';
+        if (trim(strip_tags(substr($this->line, $mark))) === '') {
+            $img = $node->getElementsByTagName('img')->item(0);
+            $label = trim(preg_replace('~\s+~u', ' ', $node->getAttribute('title') ?: ($img ? $img->getAttribute('alt') : '')));
+            $this->line .= $label !== '' ? web_esc(mb_strimwidth($label, 0, 40, '…', 'UTF-8')) : '[链接]';
+        }
         $this->line .= '</a>' . $this->pending;
         $this->pending = '';
     }
