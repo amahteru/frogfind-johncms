@@ -1,14 +1,12 @@
 # FrogFind for JohnCMS
 
 给 JohnCMS 3.x 用的网页搜索和简化浏览模块，基于 Action Retro 的 [FrogFind](https://github.com/ActionRetro/FrogFind) 改写。
- 
+
 ## 功能
 
-- **简化浏览**：由服务器抓取网页并提取正文，转成几 KB 的 XHTML Mobile 页面，套用 JohnCMS 的页面模板和登录状态。
-- **分页与图片**：长文章自动分页，图片压缩成小图单独查看。
-- **编码转换**：自动识别 GBK、GB2312 等编码并转成 UTF-8。
+- **简化浏览**：由服务器抓取网页并提取正文，转成几 KB 的 XHTML Mobile 页面，长文自动分页，图片压缩成小图。
 - **多搜索源**：支持 DuckDuckGo、必应和自建的 SearXNG。
-- **安全限制**：禁止访问内网和本机地址，按用户限速，结果缓存。
+- **安全限制**：禁止访问内网和本机地址，按用户限速。
 
 ## 安装
 
