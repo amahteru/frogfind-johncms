@@ -50,7 +50,6 @@ return array (
 | `language` | `zh-CN` | 必应和 SearXNG 的搜索语言 |
 | `login_only` | `true` | 只对登录用户开放 |
 | `rate_limit` | `30` | 每个用户每分钟最多抓取几次，`0` 为不限 |
-| `allow_cidrs` | 空 | 放行的保留地址段。服务器用了 Clash 等代理的 fake-ip 模式时，需要加上 `198.18.0.0/15` |
 | `cache_ttl` | `1800` | 缓存秒数 |
 | `page_bytes` | `6000` | 每页正文大约多少字节 |
 | `image_width` | `220` | 压缩后图片的最大宽度 |

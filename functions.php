@@ -116,30 +116,9 @@ function web_rate_ok() {
     return $ok;
 }
 
-function web_ip_in_cidr($ip, $cidr) {
-    list ($net, $bits) = array_pad(explode('/', $cidr, 2), 2, null);
-    $ip_bin = @inet_pton($ip);
-    $net_bin = @inet_pton($net);
-    if ($ip_bin === false || $net_bin === false || strlen($ip_bin) !== strlen($net_bin))
-        return false;
-    $bits = $bits === null ? strlen($ip_bin) * 8 : (int) $bits;
-    $bytes = intdiv($bits, 8);
-    if (strncmp($ip_bin, $net_bin, $bytes) !== 0)
-        return false;
-    if ($bits % 8 === 0)
-        return true;
-    $mask = chr((0xff << (8 - $bits % 8)) & 0xff);
-    return ($ip_bin[$bytes] & $mask) === ($net_bin[$bytes] & $mask);
-}
-
 function web_public_ip($ip) {
-    global $web;
     if (stripos($ip, '::ffff:') === 0 && filter_var(substr($ip, 7), FILTER_VALIDATE_IP, FILTER_FLAG_IPV4))
         $ip = substr($ip, 7);
-    foreach ((array) $web['allow_cidrs'] as $cidr) {
-        if (web_ip_in_cidr($ip, $cidr))
-            return true;
-    }
     $flags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | (defined('FILTER_FLAG_GLOBAL_RANGE') ? FILTER_FLAG_GLOBAL_RANGE : 0);
     if (filter_var($ip, FILTER_VALIDATE_IP, $flags) === false)
         return false;

@@ -8,7 +8,6 @@ return array (
     'language' => 'zh-CN',
     'login_only' => true,
     'rate_limit' => 30,
-    'allow_cidrs' => array (),
     'cache_ttl' => 1800,
     'timeout' => 10,
     'max_bytes' => 2097152,
