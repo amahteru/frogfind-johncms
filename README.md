@@ -1,7 +1,7 @@
 # FrogFind for JohnCMS
 
-给 JohnCMS 3.x 用的网页搜索和简化浏览模块，让塞班、S40、早期 Opera Mini 等老手机也能搜索和阅读现代网站。基于 Action Retro 的 [FrogFind](https://github.com/ActionRetro/FrogFind) 改写。
-
+给 JohnCMS 3.x 用的网页搜索和简化浏览模块，基于 Action Retro 的 [FrogFind](https://github.com/ActionRetro/FrogFind) 改写。
+ 
 ## 功能
 
 - **简化浏览**：由服务器抓取网页并提取正文，转成几 KB 的 XHTML Mobile 页面，套用 JohnCMS 的页面模板和登录状态。
@@ -58,8 +58,6 @@ return array (
 | `image_width` | `220` | 压缩后图片的最大宽度 |
 
 超时、大小上限、User-Agent 等其余项见 `config.example.php`。
-
-DuckDuckGo 在中国大陆无法访问，并且经常拦截机房和代理的 IP，这时请改用必应或 SearXNG。
 
 ## 协议
 
