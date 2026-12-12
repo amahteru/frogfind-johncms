@@ -1,4 +1,4 @@
-# FrogFind for JohnCMS (老手机网页搜索模块)
+# FrogFind for JohnCMS
 
 给 JohnCMS 3.x 用的网页搜索和简化浏览模块，让塞班、S40、早期 Opera Mini 等老手机也能搜索和阅读现代网站。基于 Action Retro 的 [FrogFind](https://github.com/ActionRetro/FrogFind) 改写。
 
