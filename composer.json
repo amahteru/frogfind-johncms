@@ -1,5 +1,9 @@
 {
     "require": {
+        "php": ">=8.0",
+        "ext-curl": "*",
+        "ext-dom": "*",
+        "ext-mbstring": "*",
         "fivefilters/readability.php": "^3.1"
     }
 }

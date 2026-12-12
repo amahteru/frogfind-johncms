@@ -1,153 +1,43 @@
 <?php
-require_once('vendor/autoload.php');
 
-$article_url = "";
-$article_html = "";
-$error_text = "";
+define('_IN_JOHNCMS', 1);
 
-// List of Content-Types that we know we can (try to) parse. 
-// Anything else will get piped through directly, if possible.
-$compatible_content_types = [
-    "text/html",
-    "text/plain"
-];
+$headmod = 'web';
+require_once '../incfiles/core.php';
+require_once 'functions.php';
 
-// The maximum allowed filesize for proxy download passthroughs. 
-// Any file larger than this will instead show an error message, with
-// a direct link to the file.
-$proxy_download_max_filesize = 8000000; // ~ 8Mb
-
-if( isset( $_GET['a'] ) ) {
-    $article_url = $_GET["a"];
-} else {
-    echo "What do you think you're doing... >:(";
-    exit();
+$url = web_input('u');
+if ($url !== '' && !preg_match('~^[a-z][a-z0-9+.-]*://~i', $url))
+    $url = 'http://' . $url;
+$error = web_access_error();
+if (!$error && $url === '')
+    $error = '请输入网址';
+$article = false;
+if (!$error) {
+    $article = web_article($url);
+    if (isset ($article['error']))
+        $error = $article['error'];
 }
 
-if (substr( $article_url, 0, 4 ) != "http") {
-    echo("That's not a web page :(");
-    die();
+$textl = $error ? '网页浏览' : web_esc($article['title']);
+require_once '../incfiles/head.php';
+
+echo '<div class="phdr"><a href="index.php"><b>网页搜索</b></a> | 网页浏览</div>';
+echo web_url_form($url);
+if ($error) {
+    echo display_error($error, isset ($article['link']) ? '<a href="' . web_esc($article['link']) . '">直接打开这个链接</a>' : '');
 }
-
-$url = parse_url($article_url);
-$host = $url['host'];
-
-// Attempt to figure out what the requested URL content-type may be
-$context = stream_context_create(['http' => array('method' => 'HEAD')]);
-$headers = get_headers($article_url, true, $context);
-
-if (!array_key_exists('Content-Type', $headers) || !array_key_exists('Content-Length', $headers)) {
-    $error_text .=  "Failed to get the article, its server did not return expected details :( <br>";
+elseif ($article['kind'] === 'image') {
+    echo '<div class="menu"><a href="' . web_image_link($article['url']) . '"><img src="' . web_image_link($article['url']) . '" alt="图片"/></a></div>';
 }
 else {
-    // Attempt to handle downloads or other mime-types by passing proxying them through.
-    if (!in_array($headers['Content-Type'], $compatible_content_types)) {
-        $filesize = $headers['Content-Length'];
-
-        // Check if the linked file isn't too large for us to proxy.
-        if ($filesize > $proxy_download_max_filesize) {
-            echo 'Failed to proxy file download, it\'s too large. :( <br>';
-            echo 'You can try downloading the file directly: ' . $article_url;
-            die();
-        }
-        else {
-            $contentType = $headers['Content-Type'];
-            // Only use the last-provided content type if an array was returned (ie. when there were redirects involved)
-            if (is_array($contentType)) {
-                $contentType = $contentType[count($contentType)-1];
-            }
-
-            $filename = basename($url['path']);
-
-            // If no filename can be deduced from the URL, set a placeholder filename
-            if (!$filename) {
-                $filename = "download";
-            }
-            
-            // Set the content headers based on the file we're proxying through.
-            header('Content-Type: ' . $contentType);
-            header('Content-Length: ' . $filesize);
-            // Set the content-disposition to encourage the browser to download the file.
-            header('Content-Disposition: attachment; filename="'. $filename . '"');
-
-            // Use readfile 
-            readfile($article_url);
-            die();
-        }
-    }
+    $total = count($article['pages']);
+    $page = min($page, $total);
+    echo '<div class="phdr"><b>' . web_esc($article['title']) . '</b></div>';
+    echo '<div class="menu">' . ($article['pages'][$page - 1] !== '' ? $article['pages'][$page - 1] : '这个页面没有可以显示的内容') . '</div>';
+    if ($total > 1)
+        echo '<div class="phdr">' . web_page_nav($url, $page, $total) . '</div>';
+    echo '<div class="menu"><a href="' . web_esc($article['url']) . '">访问原网页</a></div>';
 }
 
-use fivefilters\Readability\Readability;
-use fivefilters\Readability\Configuration;
-use fivefilters\Readability\ParseException;
-
-$configuration = new Configuration();
-$configuration
-    ->setArticleByLine(false)
-    ->setFixRelativeURLs(true)
-    ->setOriginalURL('http://' . $host);
-
-$readability = new Readability($configuration);
-
-if(!$article_html = file_get_contents($article_url)) {
-    $error_text .=  "Failed to get the article :( <br>";
-}
-
-try {
-    $readability->parse($article_html);
-    $readable_article = strip_tags($readability->getContent(), '<a><ol><ul><li><br><p><small><font><b><strong><i><em><blockquote><h1><h2><h3><h4><h5><h6>');
-    $readable_article = str_replace( 'strong>', 'b>', $readable_article ); //change <strong> to <b>
-    $readable_article = str_replace( 'em>', 'i>', $readable_article ); //change <em> to <i>
-    
-    $readable_article = clean_str($readable_article);
-    $readable_article = str_replace( 'href="http', 'href="/read.php?a=http', $readable_article ); //route links through proxy
-    
-} catch (ParseException $e) {
-    $error_text .= 'Sorry! ' . $e->getMessage() . '<br>';
-}
-
-//replace chars that old machines probably can't handle
-function clean_str($str) {
-    $str = str_replace( "‘", "'", $str );    
-    $str = str_replace( "’", "'", $str );  
-    $str = str_replace( "“", '"', $str ); 
-    $str = str_replace( "”", '"', $str );
-    $str = str_replace( "–", '-', $str );
-
-    return $str;
-}
-?>
-<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 2.0//EN">
-<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
- 
- <html>
- <head>
-     <title><?php echo $readability->getTitle();?></title>
- </head>
- <body>
-    <p>
-        <form action="/read.php" method="get">
-        <a href="/">Back to <b><font color="#008000">Frog</font><font color="000000">Find!</font></a></b> | Browsing URL: <input type="text" size="38" name="a" value="<?php echo $article_url ?>">
-        <input type="submit" value="Go!">
-        </form>
-    </p>
-    <hr>
-    <h1><?php echo clean_str($readability->getTitle());?></h1>
-    <p> <?php
-        $img_num = 0;
-        $imgline_html = "View page images:";
-        foreach ($readability->getImages() as $image_url):
-            //we can only do png and jpg
-            if (strpos($image_url, ".jpg") || strpos($image_url, ".jpeg") || strpos($image_url, ".png") === true) {
-                $img_num++;
-                $imgline_html .= " <a href='image.php?i=" . $image_url . "'>[$img_num]</a> ";
-            }
-        endforeach;
-        if($img_num>0) {
-            echo  $imgline_html ;
-        }
-    ?></small></p>
-    <?php if($error_text) { echo "<p><font color='red'>" . $error_text . "</font></p>"; } ?>
-    <p><font size="4"><?php echo $readable_article;?></font></p>
- </body>
- </html>
+require_once '../incfiles/end.php';

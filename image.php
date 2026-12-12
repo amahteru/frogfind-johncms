@@ -1,41 +1,40 @@
 <?php
 
-    $url = "";
-    
-    //get the image url
-    if (isset( $_GET['i'] ) ) {
-        $url = $_GET[ 'i' ];
-    } else {
-        exit();
-    }
+define('_IN_JOHNCMS', 1);
 
-    //we can only do jpg and png here
-    if (strpos($url, ".jpg") && strpos($url, ".jpeg") && strpos($url, ".png") != true ) {
-        echo strpos($url, ".jpg");
-        echo "Unsupported file type :(";
-        exit();
-    }
+require_once '../incfiles/core.php';
+require_once 'functions.php';
 
-    //image needs to start with http
-    if (substr( $url, 0, 4 ) != "http") {
-        echo("Image failed :(");
-        exit();
-    }
+while (ob_get_level())
+    ob_end_clean();
+header_remove('Content-Encoding');
+header_remove('Vary');
 
-?>
-<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 2.0//EN">
-<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
- 
- 
- <html>
- <head>
-     <title>FrogFind Image Viewer</title>
- </head>
- <body">
-    <small><a href="<?php echo $_SERVER['HTTP_REFERER'] ?>">< Back to previous page</a></small>
-    <p><small><b>Viewing image:</b> <?php echo $url ?></small></p>
-    <img src="/image_compressed.php?i=<?php echo $url; ?>">
-    <br><br>
-    <small><a href="<?php echo $_SERVER['HTTP_REFERER'] ?>">< Back to previous page</a></small>
- </body>
- </html>
+$url = web_input('u');
+$error = web_access_error();
+if (!$error && !preg_match('~^https?://~i', $url))
+    $error = '图片地址无效';
+$image = false;
+if (!$error) {
+    $image = web_image($url);
+    if (isset ($image['error']))
+        $error = $image['error'];
+}
+
+if ($error) {
+    header('HTTP/1.1 404 Not Found');
+    header('Content-Type: text/plain; charset=utf-8');
+    echo strip_tags($error);
+    exit;
+}
+
+header('Content-Type: image/jpeg');
+header('Cache-Control: private, max-age=86400');
+if (isset ($image['file'])) {
+    header('Content-Length: ' . filesize($image['file']));
+    readfile($image['file']);
+}
+else {
+    header('Content-Length: ' . strlen($image['data']));
+    echo $image['data'];
+}
