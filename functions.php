@@ -25,7 +25,7 @@ function web_input($name) {
     if (!isset ($_GET[$name]))
         return '';
     $str = to_utf8((string) $_GET[$name]);
-    return $str === false ? '' : trim(preg_replace('~[\x00-\x1F\x7F]+~', ' ', mb_substr($str, 0, 2000)));
+    return $str === false ? '' : trim(mb_substr($str, 0, 2000));
 }
 
 function web_access_error() {
@@ -207,13 +207,8 @@ function web_absolute_url($url, $base) {
     return $root . '/' . ltrim(implode('/', $out), '/') . $suffix;
 }
 
-// 中文等域名转成 punycode，空格、控制字符和非 ASCII 字符转成 %XX，curl 才肯接受
+// 空格、控制字符和非 ASCII 字符转成 %XX，curl 才肯接受
 function web_clean_url($url) {
-    if (function_exists('idn_to_ascii') && preg_match('~^(https?://)([^/?#:]+)(.*)$~is', $url, $m) && preg_match('~[^\x20-\x7E]~', $m[2])) {
-        $host = idn_to_ascii($m[2], IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
-        if ($host !== false)
-            $url = $m[1] . $host . $m[3];
-    }
     return preg_replace_callback('~[^\x21-\x7E]~', function ($m) {
         return rawurlencode($m[0]);
     }, $url);
@@ -319,12 +314,11 @@ function web_fetch($url, $opts = array ()) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
         }
         $ok = curl_exec($ch);
-        $errno = curl_errno($ch);
         unset ($ch);
         if ($abort === 'size')
             return array ('error' => '内容太大，无法显示');
         if ($ok === false && $abort === '')
-            return array ('error' => $errno === CURLE_OPERATION_TIMEDOUT ? '连接超时，请稍后再试' : '连接失败，请稍后再试');
+            return array ('error' => '连接失败，请稍后再试');
         if ($status >= 300 && $status < 400 && isset ($headers['location'])) {
             $url = web_absolute_url($headers['location'], $url);
             $post = null;
@@ -350,24 +344,12 @@ function web_charset_name($label) {
         'gb18030' => 'GB18030',
         'big5' => 'CP950', 'big5-hkscs' => 'CP950', 'cn-big5' => 'CP950', 'csbig5' => 'CP950', 'x-x-big5' => 'CP950',
         'x-big5' => 'CP950', 'cp950' => 'CP950',
-        'shift_jis' => 'CP932', 'shift-jis' => 'CP932', 'sjis' => 'CP932', 'x-sjis' => 'CP932', 'ms_kanji' => 'CP932',
-        'windows-31j' => 'CP932', 'csshiftjis' => 'CP932', 'cp932' => 'CP932',
-        'euc-jp' => 'eucJP-win', 'x-euc-jp' => 'eucJP-win', 'iso-2022-jp' => 'ISO-2022-JP-MS',
-        'euc-kr' => 'UHC', 'ks_c_5601-1987' => 'UHC', 'korean' => 'UHC', 'ksc5601' => 'UHC', 'windows-949' => 'UHC',
-        'cp949' => 'UHC', 'uhc' => 'UHC',
         'iso-8859-1' => 'Windows-1252', 'iso8859-1' => 'Windows-1252', 'latin1' => 'Windows-1252', 'l1' => 'Windows-1252',
         'us-ascii' => 'Windows-1252', 'ascii' => 'Windows-1252', 'windows-1252' => 'Windows-1252', 'cp1252' => 'Windows-1252',
         'x-cp1252' => 'Windows-1252',
-        'windows-1251' => 'Windows-1251', 'cp1251' => 'Windows-1251', 'iso-8859-9' => 'Windows-1254', 'windows-1254' => 'Windows-1254',
-        'koi8-r' => 'KOI8-R', 'koi8-u' => 'KOI8-U', 'ibm866' => 'CP866', 'cp866' => 'CP866',
         'utf-16' => 'UTF-16LE', 'utf-16le' => 'UTF-16LE', 'utf-16be' => 'UTF-16BE'
     );
-    $label = strtolower(trim($label));
-    if (isset ($alias[$label]))
-        return $alias[$label];
-    if (preg_match('~^iso[-_]?8859[-_](\d+)$~', $label, $m) && in_array((int) $m[1], array (2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16), true))
-        return 'ISO-8859-' . (int) $m[1];
-    return '';
+    return $alias[strtolower(trim($label))] ?? '';
 }
 
 // 没有声明字符集或声明为 UTF-8 却不合法时，看高位字节有多少能组成合法的 UTF-8，
@@ -397,9 +379,6 @@ function web_to_utf8($str, $content_type = '') {
     }
     if ($charset === '' && preg_match('~<meta\b[^>]*?charset\s*=\s*["\']?\s*([\w.:-]+)|<\?xml\b[^>]*?encoding\s*=\s*["\']([\w.:-]+)~i', substr($str, 0, 65536), $m)) {
         $charset = web_charset_name($m[1] !== '' ? $m[1] : $m[2]);
-        // 页面里写 UTF-16 的声明不可信（能读到这句说明它不是 UTF-16）
-        if (strncmp($charset, 'UTF-16', 6) === 0)
-            $charset = 'UTF-8';
     }
     if ($charset === '' || $charset === 'UTF-8')
         $charset = web_guess_charset($str);
@@ -619,13 +598,12 @@ function web_article($url) {
     return $data;
 }
 
-// 把一段文字切成不超过 $limit 字节的几段，尽量在空白或标点后切，不会切断字符
+// 把一段文字切成不超过 $limit 字节的几段，不会切断字符
 function web_text_chunks($text, $limit) {
+    $limit = max(500, (int) $limit); // page_bytes 配得太小时，切出空段会死循环
     $out = array ();
     while (strlen($text) > $limit) {
         $cut = mb_strcut($text, 0, $limit, 'UTF-8');
-        if (preg_match('~^.+[\s。！？；，、.!?;,]~su', $cut, $m) && strlen($m[0]) > $limit / 2)
-            $cut = $m[0];
         $out[] = $cut;
         $text = (string) substr($text, strlen($cut));
     }
@@ -647,33 +625,14 @@ function web_plain_text($res) {
     return array ('kind' => 'html', 'url' => $res['url'], 'title' => web_short_url($res['url']), 'pages' => web_paginate($blocks));
 }
 
-// 懒加载图片的真实地址放在各种 data-* 属性里，src 往往只是占位图
+// 懒加载图片的真实地址常放在 data-src 等属性里，src 只是占位图
 function web_image_src(DOMElement $img) {
-    foreach (array ('data-src', 'data-original', 'data-actualsrc', 'data-lazy-src', 'data-lazyload', 'data-url', 'file', 'zoomfile', 'src') as $attr) {
+    foreach (array ('data-src', 'data-original', 'data-lazy-src', 'src') as $attr) {
         $src = trim($img->getAttribute($attr));
-        if ($src !== '' && !web_placeholder_image($src))
-            return $src;
-    }
-    $sets = array ($img->getAttribute('data-srcset'), $img->getAttribute('srcset'));
-    // libxml 不认识 <source>，会把后面的 <img> 当成它的子元素
-    $parent = $img->parentNode;
-    while ($parent instanceof DOMElement && strtolower($parent->nodeName) === 'source')
-        $parent = $parent->parentNode;
-    if ($parent instanceof DOMElement && strtolower($parent->nodeName) === 'picture') {
-        foreach ($parent->getElementsByTagName('source') as $source)
-            $sets[] = $source->getAttribute('srcset');
-    }
-    foreach ($sets as $set) {
-        $src = preg_split('~\s+~', trim(explode(',', $set)[0]))[0];
-        if ($src !== '' && !web_placeholder_image($src))
+        if ($src !== '' && strncasecmp($src, 'data:', 5) !== 0)
             return $src;
     }
     return '';
-}
-
-function web_placeholder_image($src) {
-    return strncasecmp($src, 'data:', 5) === 0
-        || preg_match('~(?:^|/)(?:blank|none|spacer|pixel|placeholder|transparent|loading|lazy)[^/]*\.(?:gif|png|svg)(?:\?|$)~i', $src);
 }
 
 // 页面只解析一次：标题、<base> 和整页内容都从同一个 DOM 取；
@@ -727,11 +686,8 @@ function web_extract(DOMDocument $doc, $base) {
         $conf->setParser('libxml')->setFixRelativeURLs(false)->setArticleByLine(false);
         $readability = new Readability($conf);
         $readability->parse($doc->saveHTML());
-        $content = $readability->getDOMDocument();
-        if (!$content instanceof DOMDocument)
-            return null;
         $renderer = new web_renderer($base, $web['page_bytes']);
-        return array ('title' => (string) $readability->getTitle(), 'blocks' => $renderer->render($content));
+        return array ('title' => (string) $readability->getTitle(), 'blocks' => $renderer->render($readability->getDOMDocument()));
     }
     catch (Throwable $e) {
         return null;
@@ -838,7 +794,7 @@ class web_renderer {
 
     function __construct($base, $limit) {
         $this->base = $base;
-        $this->limit = max(500, (int) $limit);
+        $this->limit = $limit;
     }
 
     function render(DOMNode $root) {
@@ -969,10 +925,6 @@ class web_renderer {
     }
 
     private function inline(DOMElement $node, $tag, $html) {
-        if ($this->inside($tag)) {
-            $this->children($node);
-            return;
-        }
         $this->push($tag, $html);
         $this->children($node);
         $this->pop();
@@ -1023,21 +975,11 @@ class web_renderer {
         $parent = $node->parentNode;
         if (!$parent instanceof DOMElement || strtolower($parent->nodeName) !== 'ol')
             return '· ';
-        $items = array ();
-        foreach ($parent->childNodes as $child) {
-            if ($child instanceof DOMElement && strtolower($child->nodeName) === 'li')
-                $items[] = $child;
-        }
-        $step = $parent->hasAttribute('reversed') ? -1 : 1;
         $start = trim($parent->getAttribute('start'));
-        $n = is_numeric($start) ? (int) $start : ($step > 0 ? 1 : count($items));
-        foreach ($items as $item) {
-            $value = trim($item->getAttribute('value'));
-            if (is_numeric($value))
-                $n = (int) $value;
-            if ($item === $node)
-                break;
-            $n += $step;
+        $n = is_numeric($start) ? (int) $start : 1;
+        for ($prev = $node->previousSibling; $prev; $prev = $prev->previousSibling) {
+            if ($prev instanceof DOMElement && strtolower($prev->nodeName) === 'li')
+                $n++;
         }
         return $n . '. ';
     }
