@@ -54,8 +54,6 @@ function web_short_url($url) {
     return mb_strimwidth(preg_replace('~^https?://(?:www\.)?~i', '', $text), 0, 48, '…', 'UTF-8');
 }
 
-// 缓存和限速
-
 function web_cache_file($key, $ext = 'json') {
     $dir = __DIR__ . '/cache';
     if (!is_dir($dir))
@@ -112,9 +110,6 @@ function web_rate_ok() {
     return $ok;
 }
 
-// 抓取：只允许 80、443 端口的公网地址，每一跳都检查，并把连接钉在检查过的 IP 上
-
-// 不能访问的地址段：本机、内网、保留段、组播，以及会转到 IPv4 的 IPv6 隧道段
 function web_public_ip($ip) {
     static $blocked = array (
         '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12',
@@ -126,7 +121,7 @@ function web_public_ip($ip) {
     if ($bin === false)
         return false;
     if (strlen($bin) === 16) {
-        if (strncmp($bin, str_repeat("\0", 10) . "\xff\xff", 12) === 0)
+        if (strncmp($bin, str_repeat("\0", 10) . "\xff\xff", 12) === 0 || strncmp($bin, "\0\x64\xff\x9b" . str_repeat("\0", 8), 12) === 0)
             $bin = substr($bin, 12);
         elseif ((ord($bin[0]) & 0xe0) !== 0x20)
             return false;
@@ -144,36 +139,25 @@ function web_public_ip($ip) {
     return true;
 }
 
-// 解析出的地址必须全部是公网地址，返回第一个
 function web_resolve($host) {
     if (filter_var($host, FILTER_VALIDATE_IP)) {
         $ips = array ($host);
     }
     else {
         $ips = gethostbynamel($host) ?: array ();
-        if (!$ips) {
-            foreach (@dns_get_record($host, DNS_AAAA) ?: array () as $rec) {
-                if (isset ($rec['ipv6']))
-                    $ips[] = $rec['ipv6'];
-            }
+        foreach (@dns_get_record($host, DNS_AAAA) ?: array () as $rec) {
+            if (isset ($rec['ipv6']))
+                $ips[] = $rec['ipv6'];
         }
     }
-    if (!$ips)
-        return false;
     foreach ($ips as $ip) {
         if (!web_public_ip($ip))
             return false;
     }
-    return $ips[0];
+    return $ips ?: false;
 }
 
-// 中文域名转成 punycode，空格和非 ASCII 字符转成 %XX，curl 才肯接受
 function web_clean_url($url) {
-    if (function_exists('idn_to_ascii') && preg_match('~^(https?://)([^/?#:]+)(.*)$~is', $url, $m) && preg_match('~[^\x20-\x7E]~', $m[2])) {
-        $host = idn_to_ascii($m[2], IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
-        if ($host !== false)
-            $url = $m[1] . $host . $m[3];
-    }
     return preg_replace_callback('~[^\x21-\x7E]~', function ($m) {
         return rawurlencode($m[0]);
     }, $url);
@@ -194,14 +178,17 @@ function web_fetch($url, $max_bytes = 0) {
         if ($port !== 80 && $port !== 443)
             return array ('error' => '只能访问 80 和 443 端口');
         $host = trim($parts['host'], '[]');
-        $ip = web_resolve($host);
-        if (!$ip)
+        $ips = web_resolve($host);
+        if (!$ips)
             return array ('error' => '无法访问这个地址');
+        $pin = array_map(function ($ip) {
+            return strpos($ip, ':') !== false ? '[' . $ip . ']' : $ip;
+        }, $ips);
         $body = '';
         $ch = curl_init($url);
         curl_setopt_array($ch, array (
-            CURLOPT_RESOLVE => filter_var($host, FILTER_VALIDATE_IP) ? array () : array ($host . ':' . $port . ':' . (strpos($ip, ':') !== false ? '[' . $ip . ']' : $ip)),
-            CURLOPT_PROXY => $web['proxy'],
+            CURLOPT_RESOLVE => filter_var($host, FILTER_VALIDATE_IP) ? array () : array ($host . ':' . $port . ':' . implode(',', $pin)),
+            CURLOPT_PROXY => '',
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_CONNECTTIMEOUT => min(5, $web['timeout']),
@@ -238,7 +225,6 @@ function web_fetch($url, $max_bytes = 0) {
     return array ('error' => '跳转次数太多');
 }
 
-// 字符集：BOM、HTTP 头、页面里的声明依次确定，转成 UTF-8
 function web_to_utf8($str, $content_type) {
     if (strncmp($str, "\xEF\xBB\xBF", 3) === 0)
         return substr($str, 3);
@@ -248,7 +234,6 @@ function web_to_utf8($str, $content_type) {
         $charset = strtolower($m[1]);
     if (in_array($charset, array ('gb2312', 'gbk', 'x-gbk', 'cp936', 'euc-cn'), true))
         $charset = 'gb18030';
-    // 能读到声明说明页面不是 UTF-16，这种声明和 UTF-8 一样处理
     if (in_array($charset, array ('utf-8', 'utf8', 'utf-16', 'utf-16le', 'utf-16be', 'unicode'), true))
         $charset = 'utf-8';
     elseif ($charset === '')
@@ -258,13 +243,19 @@ function web_to_utf8($str, $content_type) {
             $str = mb_convert_encoding($str, 'UTF-8', $charset);
         }
         catch (ValueError $e) {
-            // mbstring 不认识的字符集，按 UTF-8 处理
         }
     }
     return mb_scrub($str, 'UTF-8');
 }
 
-// 搜索：必应国际版
+function web_dom($html) {
+    $doc = new DOMDocument();
+    $prev = libxml_use_internal_errors(true);
+    $doc->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_COMPACT);
+    libxml_clear_errors();
+    libxml_use_internal_errors($prev);
+    return $doc;
+}
 
 function web_bing_url($href) {
     if (strpos($href, '/ck/a?') === false)
@@ -289,16 +280,10 @@ function web_search($q, $first = 0) {
     $res = web_fetch('https://www.bing.com/search?' . http_build_query($params));
     if (isset ($res['error']))
         return $res;
-    // 被跳到首页、返回非 200，或者既没有结果也没写"没有结果"的，多半是被拦截了
     $blocked = array ('error' => '必应暂时拒绝了请求，请稍后再试');
     if ($res['status'] !== 200 || parse_url($res['url'], PHP_URL_PATH) !== '/search')
         return $blocked;
-    $doc = new DOMDocument();
-    $prev = libxml_use_internal_errors(true);
-    $doc->loadHTML('<?xml encoding="UTF-8">' . web_to_utf8($res['body'], $res['content_type']), LIBXML_NONET | LIBXML_COMPACT);
-    libxml_clear_errors();
-    libxml_use_internal_errors($prev);
-    $xp = new DOMXPath($doc);
+    $xp = new DOMXPath(web_dom(web_to_utf8($res['body'], $res['content_type'])));
     $results = array ();
     foreach ($xp->query('//li[contains(concat(" ", normalize-space(@class), " "), " b_algo ")]') as $node) {
         $a = $xp->query('.//h2//a', $node)->item(0);
@@ -322,8 +307,6 @@ function web_search($q, $first = 0) {
     return $data;
 }
 
-// 网页：用 Readability 提取正文，再转成简单的 XHTML 段落分页显示
-
 function web_article($url) {
     $key = 'a' . $url;
     if ($data = web_cache_get($key))
@@ -335,29 +318,38 @@ function web_article($url) {
         return $res;
     if ($res['status'] >= 400)
         return array ('error' => '对方网站返回错误 ' . $res['status']);
+    if (strncmp($res['type'], 'image/', 6) === 0)
+        return array ('error' => '这个链接是图片', 'link' => web_image_link($res['url']));
     if (!in_array($res['type'], array ('', 'text/html', 'application/xhtml+xml'), true))
         return array ('error' => '这个链接不是网页（' . web_esc($res['type']) . '）', 'link' => $res['url']);
     $html = web_to_utf8($res['body'], $res['content_type']);
-    // Readability 的耗时随元素数急剧增长，元素太多的页面直接放弃
-    if (substr_count($html, '<') > 20000)
+    if (substr_count($html, '<') > 60000)
         return array ('error' => '网页太复杂，无法提取正文', 'link' => $res['url']);
+    $doc = null;
+    $title = '';
     $level = error_reporting(error_reporting() & ~E_DEPRECATED);
     try {
         $conf = new Configuration();
         $conf->setFixRelativeURLs(true)->setOriginalURL($res['url'])->setArticleByLine(false);
         $readability = new Readability($conf);
         $readability->parse($html);
-        $render = new web_render();
-        $render->box($readability->getDOMDocument());
-        $render->end();
-        $title = trim(preg_replace('~\s+~u', ' ', (string) $readability->getTitle()));
+        $doc = $readability->getDOMDocument();
+        $title = (string) $readability->getTitle();
     }
     catch (Throwable $e) {
-        return array ('error' => '无法提取这个网页的正文', 'link' => $res['url']);
     }
     finally {
         error_reporting($level);
     }
+    if (!$doc instanceof DOMDocument) {
+        $doc = web_dom($html);
+        $node = $doc->getElementsByTagName('title')->item(0);
+        $title = $node ? $node->textContent : '';
+    }
+    $render = new web_render();
+    $render->box($doc);
+    $render->end();
+    $title = trim(preg_replace('~\s+~u', ' ', $title));
     $data = array (
         'url' => $res['url'],
         'title' => $title !== '' ? $title : web_short_url($res['url']),
@@ -393,20 +385,15 @@ function web_page_nav($url, $page, $total) {
     return implode(' | ', $out);
 }
 
-// 把正文 DOM 转成一段段合格的 XHTML：只保留 b、i、a、br 和 pre，属性全部去掉，
-// 链接改走 read.php，图片换成 [图N] 链接。原版用 strip_tags 做这件事，但它不去属性、
-// 不保证标签闭合，也没法按段落分页
 class web_render {
     public $blocks = array ();
     private $images = array ();
     private $buf = '';
-    // 里面是一个个段落的容器
     private static $box = array (
         'html' => 1, 'body' => 1, 'div' => 1, 'section' => 1, 'article' => 1, 'main' => 1, 'header' => 1, 'footer' => 1,
         'figure' => 1, 'table' => 1, 'thead' => 1, 'tbody' => 1, 'tfoot' => 1, 'tr' => 1, 'ul' => 1, 'ol' => 1, 'dl' => 1,
         'blockquote' => 1, 'center' => 1, 'details' => 1, 'fieldset' => 1, 'form' => 1
     );
-    // 自成一段的元素
     private static $para = array (
         'p' => 1, 'h1' => 1, 'h2' => 1, 'h3' => 1, 'h4' => 1, 'h5' => 1, 'h6' => 1, 'li' => 1, 'pre' => 1,
         'dt' => 1, 'dd' => 1, 'figcaption' => 1, 'caption' => 1, 'address' => 1, 'summary' => 1
@@ -414,10 +401,9 @@ class web_render {
     private static $skip = array (
         'head' => 1, 'script' => 1, 'style' => 1, 'noscript' => 1, 'template' => 1, 'iframe' => 1, 'svg' => 1,
         'math' => 1, 'canvas' => 1, 'object' => 1, 'embed' => 1, 'video' => 1, 'audio' => 1, 'input' => 1,
-        'button' => 1, 'select' => 1, 'textarea' => 1
+        'button' => 1, 'select' => 1, 'textarea' => 1, 'nav' => 1, 'aside' => 1
     );
 
-    // 容器：段落各自成段，散落的文字和行内元素合成一段，容器里直接的 <br> 也分段
     function box(DOMNode $node) {
         foreach ($node->childNodes as $child) {
             $tag = $child instanceof DOMElement ? strtolower($child->nodeName) : '';
@@ -444,13 +430,12 @@ class web_render {
         $html = $this->buf;
         $this->buf = '';
         if (!$pre)
-            $html = preg_replace(array ('~^(?:\s|<br/>)+|(?:\s|<br/>)+$~u', '~(?:<br/>\s*){3,}~u'), array ('', '<br/><br/>'), $html);
+            $html = preg_replace(array ('~^(?:\s|<br/>)+|(?:\s|<br/>)+$~u', '~(?:<br/>\s*){2,}~u', '~ {2,}~'), array ('', '<br/>', ' '), $html);
         if (trim(strip_tags($html)) === '')
             return;
         $this->blocks[] = $pre ? '<pre>' . trim($html, "\r\n") . '</pre>' : '<p>' . $html . '</p>';
     }
 
-    // 行内内容：返回 XHTML 字符串。$after 收集链接里的图片，等链接结束后再输出，因为链接不能嵌套
     private function inline(DOMNode $node, $pre, $in_a = false, &$after = null) {
         $out = '';
         foreach ($node->childNodes as $child)
@@ -503,7 +488,6 @@ class web_render {
                 return '<br/>' . $this->bullet($node) . $this->inline($node, $pre, $in_a, $after) . '<br/>';
         }
         $inner = $this->inline($node, $pre || $tag === 'pre', $in_a, $after);
-        // 行内元素里套着的块级元素，前后换行
         return isset (self::$box[$tag]) || isset (self::$para[$tag]) ? '<br/>' . $inner . '<br/>' : $inner;
     }
 
@@ -536,8 +520,6 @@ class web_render {
     }
 }
 
-// 图片：缩小成 JPEG 缓存起来
-
 function web_image($url) {
     global $web;
     $file = web_cache_file('i' . $url, 'jpg');
@@ -550,7 +532,6 @@ function web_image($url) {
     $res = web_fetch($url, $web['image_max_bytes']);
     if (isset ($res['error']))
         return $res;
-    // 不看 Content-Type：不少图床返回 application/octet-stream，能解出图片尺寸就算图片
     $size = $res['status'] < 400 ? @getimagesizefromstring($res['body']) : false;
     if (!$size || $size[0] < 1 || $size[1] < 1 || $size[0] * $size[1] > 25000000)
         return array ('error' => '无法获取图片');
