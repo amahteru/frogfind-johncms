@@ -166,8 +166,6 @@ function web_clean_url($url) {
 
 function web_fetch($url, $max_bytes = 0) {
     global $web;
-    if (!function_exists('curl_init'))
-        return array ('error' => '服务器没有开启 curl 扩展');
     $max_bytes = $max_bytes ?: $web['max_bytes'];
     if (session_status() === PHP_SESSION_ACTIVE) {
         csrf_token();
@@ -568,8 +566,6 @@ function web_image($url) {
     $file = web_cache_file('i' . $url, 'jpg');
     if (is_file($file) && filemtime($file) >= time() - max($web['cache_ttl'], 86400))
         return array ('file' => $file);
-    if (!function_exists('imagecreatefromstring'))
-        return array ('error' => '服务器没有开启 gd 扩展');
     if (!web_rate_ok())
         return array ('error' => '请求太频繁，请稍后再试');
     $res = web_fetch($url, $web['image_max_bytes']);

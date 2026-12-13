@@ -14,11 +14,6 @@
 
 1. 把本仓库的全部文件上传到 JohnCMS 根目录下的一个新目录，例如 `web/`。
 2. 确认 `web/cache/` 可写。
-3. 可选：在 `pages/mainmenu.php` 里加一行入口。
-
-```php
-echo '<div class="menu"><a href="web/">网页搜索</a></div>';
-```
 
 使用 nginx 时 `.htaccess` 不生效，需要自行禁止访问 `cache/` 和 `vendor/`：
 
@@ -26,7 +21,7 @@ echo '<div class="menu"><a href="web/">网页搜索</a></div>';
 location ~ ^/web/(cache|vendor)/ { deny all; }
 ```
 
-模块不建数据表，也不修改 JohnCMS 的其他文件。卸载时删除 `web/` 目录和首页入口即可。
+模块不建数据表，也不修改 JohnCMS 的其他文件。卸载时删除 `web/` 目录即可。
 
 ## 配置
 
@@ -51,8 +46,6 @@ return array (
 | `image_width` | `220` | 压缩后图片的最大宽度 |
 
 超时、大小上限、User-Agent 等其余项见 `config.example.php`。
-
-服务器需要放在中国大陆以外：在大陆访问必应会被转到 `cn.bing.com`，返回的结果与搜索词无关，翻页也无效。服务器的 DNS 不能是 fake-ip 模式，否则所有域名都解析到保留地址，网页会无法打开。
 
 模块同时支持 IPv4 和 IPv6：域名的所有 A 和 AAAA 地址都会检查，连接时由 curl 选择能连上的地址。
 

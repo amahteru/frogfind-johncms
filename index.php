@@ -33,7 +33,7 @@ elseif ($search) {
             ($item['snippet'] !== '' ? '<br/>' . web_esc($item['snippet']) : '') . '</div>';
     }
     if ($search['next'])
-        echo '<div class="phdr"><a href="index.php?q=' . rawurlencode($q) . '&amp;n=' . $search['next'] . '">下一页</a></div>';
+        echo '<div class="phdr"><a href="index.php?' . web_back($q, $search['next']) . '">下一页</a></div>';
 }
 else {
     echo '<div class="phdr"><b>直接打开网址</b></div>';
