@@ -625,11 +625,12 @@ function web_plain_text($res) {
     return array ('kind' => 'html', 'url' => $res['url'], 'title' => web_short_url($res['url']), 'pages' => web_paginate($blocks));
 }
 
-// 懒加载图片的真实地址常放在 data-src 等属性里，src 只是占位图
+// 懒加载图片的真实地址常放在 data-src 等属性里，src 只是占位图（data: 或 blank.gif 之类）
 function web_image_src(DOMElement $img) {
     foreach (array ('data-src', 'data-original', 'data-lazy-src', 'src') as $attr) {
         $src = trim($img->getAttribute($attr));
-        if ($src !== '' && strncasecmp($src, 'data:', 5) !== 0)
+        if ($src !== '' && strncasecmp($src, 'data:', 5) !== 0
+            && !preg_match('~(?:^|/)(?:blank|none|spacer|pixel|placeholder|transparent|loading|lazy)[^/]*\.(?:gif|png|svg)(?:\?|$)~i', $src))
             return $src;
     }
     return '';
