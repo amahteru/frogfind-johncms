@@ -48,8 +48,6 @@ return array (
 
 超时、大小上限、User-Agent 等其余项见 `config.example.php`。
 
-每次搜索取 20 条结果，分两页显示，同一个词在缓存时间内只消耗一次额度。LangSearch 免费版按 token 计算每日额度，每天 UTC 0 点重置。
-
 模块同时支持 IPv4 和 IPv6：域名的所有 A 和 AAAA 地址都会检查，连接时由 curl 选择能连上的地址。
 
 ## 协议
