@@ -55,10 +55,7 @@ function web_short_url($url) {
 }
 
 function web_cache_file($key, $ext = 'json') {
-    $dir = __DIR__ . '/cache';
-    if (!is_dir($dir))
-        @mkdir($dir, 0755);
-    return $dir . '/' . md5($key) . '.' . $ext;
+    return __DIR__ . '/cache/' . md5($key) . '.' . $ext;
 }
 
 function web_cache_get($key) {
@@ -367,7 +364,7 @@ function web_article($url) {
 }
 
 function web_too_deep($html) {
-    preg_match_all('~<(/?)(?!(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|p|li|dt|dd|tr|td|th|thead|tbody|tfoot|option)\b)[a-z][^>]*?(/?)>~i', $html, $tags, PREG_SET_ORDER);
+    preg_match_all('~<(/?)(?!(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|p|li|dt|dd|tr|td|th|thead|tbody|tfoot|option)\b)[a-z][a-z0-9-]*(?:\s[^>]*?)?(/?)>~i', $html, $tags, PREG_SET_ORDER);
     $depth = 0;
     foreach ($tags as $tag) {
         $depth = max(0, $depth + ($tag[1] !== '' ? -1 : ($tag[2] !== '' ? 0 : 1)));
