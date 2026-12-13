@@ -5,7 +5,7 @@
 ## 功能
 
 - **简化浏览**：由服务器抓取网页并提取正文，转成几 KB 的 XHTML Mobile 页面，长文自动分页，图片压缩成小图。
-- **网页搜索**：搜索结果来自必应国际版。
+- **网页搜索**：搜索结果来自 [LangSearch](https://langsearch.com) 的免费搜索 API。
 - **安全限制**：禁止访问内网和本机地址，按用户限速。
 
 ## 安装
@@ -14,6 +14,7 @@
 
 1. 把本仓库的全部文件上传到 JohnCMS 根目录下的一个新目录，例如 `web/`。
 2. 确认 `web/cache/` 可写。
+3. 在 [LangSearch](https://langsearch.com) 免费注册，拿到 API key 后写进 `config.php`，见下方配置。
 
 使用 nginx 时 `.htaccess` 不生效，需要自行禁止访问 `cache/` 和 `vendor/`：
 
@@ -31,14 +32,14 @@ location ~ ^/web/(cache|vendor)/ { deny all; }
 <?php
 
 return array (
-    'rate_limit' => 60,
-    'page_bytes' => 4000
+    'langsearch_key' => 'sk-...',
+    'rate_limit' => 60
 );
 ```
 
 | 项 | 默认值 | 说明 |
 |---|---|---|
-| `language` | `zh-CN` | 必应的搜索语言 |
+| `langsearch_key` | 空 | LangSearch 的 API key，不填则无法搜索 |
 | `login_only` | `true` | 只对登录用户开放 |
 | `rate_limit` | `30` | 每个用户每分钟最多抓取几次，`0` 为不限 |
 | `cache_ttl` | `1800` | 缓存秒数 |
@@ -46,6 +47,8 @@ return array (
 | `image_width` | `220` | 压缩后图片的最大宽度 |
 
 超时、大小上限、User-Agent 等其余项见 `config.example.php`。
+
+每次搜索取 20 条结果，分两页显示，同一个词在缓存时间内只消耗一次额度。LangSearch 免费版按 token 计算每日额度，每天 UTC 0 点重置。
 
 模块同时支持 IPv4 和 IPv6：域名的所有 A 和 AAAA 地址都会检查，连接时由 curl 选择能连上的地址。
 

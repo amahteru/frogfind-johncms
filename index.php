@@ -39,6 +39,6 @@ else {
     echo '<div class="phdr"><b>直接打开网址</b></div>';
     echo web_url_form();
 }
-echo '<div class="menu"><span class="gray">搜索结果来自必应</span></div>';
+echo '<div class="menu"><span class="gray">搜索结果来自 LangSearch</span></div>';
 
 require_once '../incfiles/end.php';

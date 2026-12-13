@@ -1,7 +1,7 @@
 <?php
 
 return array (
-    'language' => 'zh-CN',
+    'langsearch_key' => '',
     'login_only' => true,
     'rate_limit' => 30,
     'cache_ttl' => 1800,

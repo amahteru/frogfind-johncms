@@ -164,7 +164,7 @@ function web_clean_url($url) {
     }, $url);
 }
 
-function web_fetch($url, $max_bytes = 0) {
+function web_fetch($url, $max_bytes = 0, $post = null, $headers = array ()) {
     global $web;
     $max_bytes = $max_bytes ?: $web['max_bytes'];
     if (session_status() === PHP_SESSION_ACTIVE) {
@@ -196,13 +196,15 @@ function web_fetch($url, $max_bytes = 0) {
             CURLOPT_CONNECTTIMEOUT => min(5, $web['timeout']),
             CURLOPT_TIMEOUT => $web['timeout'],
             CURLOPT_USERAGENT => $web['user_agent'],
-            CURLOPT_HTTPHEADER => array ('Accept-Language: zh-CN,zh;q=0.9,en;q=0.6'),
+            CURLOPT_HTTPHEADER => array_merge(array ('Accept-Language: zh-CN,zh;q=0.9,en;q=0.6'), $headers),
             CURLOPT_ENCODING => '',
             CURLOPT_WRITEFUNCTION => function ($ch, $data) use (&$body, $max_bytes) {
                 $body .= $data;
                 return strlen($body) > $max_bytes ? 0 : strlen($data);
             }
         ));
+        if ($post !== null)
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $post);
         $ok = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $type = (string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
@@ -212,7 +214,7 @@ function web_fetch($url, $max_bytes = 0) {
             return array ('error' => '内容太大，无法显示', 'link' => $url);
         if ($ok === false)
             return array ('error' => '连接失败，请稍后再试');
-        if ($status >= 300 && $status < 400 && $next !== '') {
+        if ($post === null && $status >= 300 && $status < 400 && $next !== '') {
             $url = $next;
             continue;
         }
@@ -259,56 +261,45 @@ function web_dom($html) {
     return $doc;
 }
 
-function web_bing_url($href) {
-    if (strpos($href, '/ck/a?') === false)
-        return $href;
-    parse_str((string) parse_url($href, PHP_URL_QUERY), $query);
-    $u = is_string($query['u'] ?? null) ? $query['u'] : '';
-    if (strncmp($u, 'a1', 2) !== 0)
-        return '';
-    return (string) base64_decode(strtr(substr($u, 2), '-_', '+/'));
-}
-
 function web_search($q, $first = 0) {
     global $web;
-    $key = 's' . $q . "\n" . $first;
-    if ($data = web_cache_get($key))
-        return $data;
-    if (!web_rate_ok())
-        return array ('error' => '请求太频繁，请稍后再试');
-    $params = array ('q' => $q, 'setlang' => $web['language']);
-    if ($first > 1)
-        $params['first'] = $first;
-    $res = web_fetch('https://www.bing.com/search?' . http_build_query($params));
-    if (isset ($res['error']))
-        return $res;
-    $blocked = array ('error' => '必应暂时拒绝了请求，请稍后再试');
-    if ($res['status'] !== 200 || parse_url($res['url'], PHP_URL_PATH) !== '/search')
-        return $blocked;
-    $xp = new DOMXPath(web_dom(web_to_utf8($res['body'], $res['content_type'])));
-    $results = array ();
-    foreach ($xp->query('//li[contains(concat(" ", normalize-space(@class), " "), " b_algo ")]') as $node) {
-        $a = $xp->query('.//h2//a', $node)->item(0);
-        if (!$a)
-            continue;
-        $url = web_bing_url($a->getAttribute('href'));
-        if (!preg_match('~^https?://~i', $url))
-            continue;
-        foreach ($xp->query('.//a[contains(@class, "b_algoReadMore")]', $node) as $more)
-            $more->parentNode->removeChild($more);
-        $snippet = $xp->query('.//div[contains(@class, "b_caption")]//p | .//p[contains(@class, "b_lineclamp")]', $node)->item(0);
-        $results[] = array (
-            'title' => trim(preg_replace('~\s+~u', ' ', $a->textContent)),
-            'url' => $url,
-            'snippet' => $snippet ? trim(preg_replace('~\s+~u', ' ', $snippet->textContent)) : ''
-        );
+    if ($web['langsearch_key'] === '')
+        return array ('error' => '没有设置 LangSearch 的 API key');
+    $key = 's' . $q;
+    if (!$results = web_cache_get($key)) {
+        if (!web_rate_ok())
+            return array ('error' => '请求太频繁，请稍后再试');
+        $res = web_fetch('https://api.langsearch.com/v1/web-search', 0,
+            json_encode(array ('query' => $q, 'count' => 20), JSON_UNESCAPED_UNICODE),
+            array ('Authorization: Bearer ' . $web['langsearch_key'], 'Content-Type: application/json'));
+        if (isset ($res['error']))
+            return $res;
+        if ($res['status'] === 401 || $res['status'] === 403)
+            return array ('error' => 'LangSearch 的 API key 无效');
+        if ($res['status'] === 429)
+            return array ('error' => '今天的搜索额度已用完，请稍后再试');
+        $json = json_decode($res['body'], true);
+        if ($res['status'] !== 200 || !isset ($json['data']) || !is_array($json['data']))
+            return array ('error' => '搜索服务暂时不可用，请稍后再试');
+        $results = array ();
+        foreach ($json['data']['webPages']['value'] ?? array () as $item) {
+            $url = is_string($item['url'] ?? null) ? $item['url'] : '';
+            if (!preg_match('~^https?://~i', $url))
+                continue;
+            $results[] = array (
+                'title' => trim(preg_replace('~\s+~u', ' ', (string) ($item['name'] ?? ''))),
+                'url' => $url,
+                'snippet' => mb_strimwidth(trim(preg_replace('~\s+~u', ' ', (string) ($item['snippet'] ?? ''))), 0, 200, '…', 'UTF-8')
+            );
+        }
+        $results = array ('list' => $results);
+        web_cache_set($key, $results);
     }
-    if (!$results && !$xp->query('//li[contains(concat(" ", normalize-space(@class), " "), " b_no ")]')->length)
-        return $blocked;
-    $more = $xp->query('//a[contains(@class, "sb_pagN")]')->length > 0;
-    $data = array ('results' => $results, 'next' => $results && $more ? max(1, $first) + 10 : 0);
-    web_cache_set($key, $data);
-    return $data;
+    $first = max(0, $first);
+    return array (
+        'results' => array_slice($results['list'], $first, 10),
+        'next' => count($results['list']) > $first + 10 ? $first + 10 : 0
+    );
 }
 
 function web_article($url) {
