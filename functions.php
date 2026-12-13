@@ -364,7 +364,8 @@ function web_article($url) {
 }
 
 function web_too_deep($html) {
-    preg_match_all('~<(/?)(?!(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|p|li|dt|dd|tr|td|th|thead|tbody|tfoot|option)\b)[a-z][a-z0-9-]*(?:\s[^>]*?)?(/?)>~i', $html, $tags, PREG_SET_ORDER);
+    $html = preg_replace('~<(script|style)\b(?:[^<]++|<(?!/\1\b))*+</\1\s*>~i', '', $html) ?? $html;
+    preg_match_all('~<(/?)(?!(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|p|li|dt|dd|tr|td|th|thead|tbody|tfoot|option)[\s/>])[a-z][^\s/>]*(?:\s[^>]*?)?(/?)>~i', $html, $tags, PREG_SET_ORDER);
     $depth = 0;
     foreach ($tags as $tag) {
         $depth = max(0, $depth + ($tag[1] !== '' ? -1 : ($tag[2] !== '' ? 0 : 1)));
