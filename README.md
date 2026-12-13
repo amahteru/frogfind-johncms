@@ -5,7 +5,7 @@
 ## 功能
 
 - **简化浏览**：由服务器抓取网页并提取正文，转成几 KB 的 XHTML Mobile 页面，长文自动分页，图片压缩成小图。
-- **多搜索源**：支持 DuckDuckGo、必应和自建的 SearXNG。
+- **网页搜索**：搜索结果来自必应国际版。
 - **安全限制**：禁止访问内网和本机地址，按用户限速。
 
 ## 安装
@@ -36,18 +36,14 @@ location ~ ^/web/(cache|vendor)/ { deny all; }
 <?php
 
 return array (
-    'engine' => 'searxng',
-    'searxng_url' => 'http://127.0.0.1:8888'
+    'rate_limit' => 60,
+    'proxy' => 'http://127.0.0.1:7890'
 );
 ```
 
 | 项 | 默认值 | 说明 |
 |---|---|---|
-| `engine` | `duckduckgo` | 搜索源：`duckduckgo`、`bing` 或 `searxng` |
-| `region` | `cn-zh` | DuckDuckGo 的地区 |
-| `bing_url` | `https://www.bing.com` | 必应的地址，服务器在国内时可改为 `https://cn.bing.com` |
-| `searxng_url` | 空 | SearXNG 地址，需要在 SearXNG 设置里开启 `json` 格式 |
-| `language` | `zh-CN` | 必应和 SearXNG 的搜索语言 |
+| `language` | `zh-CN` | 必应的搜索语言 |
 | `login_only` | `true` | 只对登录用户开放 |
 | `rate_limit` | `30` | 每个用户每分钟最多抓取几次，`0` 为不限 |
 | `proxy` | 空 | 出网用的 HTTP 代理，例如 `http://127.0.0.1:7890`。留空时直连，也不会使用环境变量里的代理 |

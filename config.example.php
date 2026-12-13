@@ -1,10 +1,6 @@
 <?php
 
 return array (
-    'engine' => 'duckduckgo',
-    'region' => 'cn-zh',
-    'bing_url' => 'https://www.bing.com',
-    'searxng_url' => '',
     'language' => 'zh-CN',
     'login_only' => true,
     'rate_limit' => 30,

@@ -54,15 +54,13 @@ function web_short_url($url) {
     return mb_strimwidth(preg_replace('~^https?://(?:www\.)?~i', '', $text), 0, 48, '…', 'UTF-8');
 }
 
-function web_cache_dir() {
+// 缓存和限速
+
+function web_cache_file($key, $ext = 'json') {
     $dir = __DIR__ . '/cache';
     if (!is_dir($dir))
         @mkdir($dir, 0755);
-    return $dir;
-}
-
-function web_cache_file($key, $ext = 'json') {
-    return web_cache_dir() . '/' . md5($key) . '.' . $ext;
+    return $dir . '/' . md5($key) . '.' . $ext;
 }
 
 function web_cache_get($key) {
@@ -84,8 +82,7 @@ function web_cache_clean() {
     if (mt_rand(1, 100) !== 1)
         return;
     $expire = time() - max($web['cache_ttl'], 86400);
-    $dir = web_cache_dir();
-    foreach (array_merge(glob($dir . '/*.json') ?: array (), glob($dir . '/*.jpg') ?: array (), glob($dir . '/*.tmp') ?: array ()) as $file) {
+    foreach (array_merge(glob(__DIR__ . '/cache/*.json') ?: array (), glob(__DIR__ . '/cache/*.jpg') ?: array ()) as $file) {
         if (filemtime($file) < $expire)
             @unlink($file);
     }
@@ -115,6 +112,8 @@ function web_rate_ok() {
     return $ok;
 }
 
+// 抓取：只允许 80、443 端口的公网地址，每一跳都检查，并把连接钉在检查过的 IP 上
+
 // 不能访问的地址段：本机、内网、保留段、组播，以及会转到 IPv4 的 IPv6 隧道段
 function web_public_ip($ip) {
     static $blocked = array (
@@ -133,24 +132,19 @@ function web_public_ip($ip) {
             return false;
     }
     foreach ($blocked as $cidr) {
-        if (web_ip_in_cidr($bin, $cidr))
+        list ($net, $bits) = explode('/', $cidr);
+        $net = inet_pton($net);
+        $bits = (int) $bits;
+        if (strlen($net) !== strlen($bin) || strncmp($bin, $net, intdiv($bits, 8)) !== 0)
+            continue;
+        $mask = (0xff << (8 - $bits % 8)) & 0xff;
+        if ($bits % 8 === 0 || (ord($bin[intdiv($bits, 8)]) & $mask) === (ord($net[intdiv($bits, 8)]) & $mask))
             return false;
     }
     return true;
 }
 
-function web_ip_in_cidr($bin, $cidr) {
-    list ($net, $bits) = explode('/', $cidr);
-    $net = inet_pton($net);
-    if (strlen($net) !== strlen($bin))
-        return false;
-    $bytes = intdiv((int) $bits, 8);
-    if (strncmp($bin, $net, $bytes) !== 0)
-        return false;
-    $mask = (0xff << (8 - $bits % 8)) & 0xff;
-    return $bits % 8 === 0 || (ord($bin[$bytes]) & $mask) === (ord($net[$bytes]) & $mask);
-}
-
+// 解析出的地址必须全部是公网地址，返回第一个
 function web_resolve($host) {
     if (filter_var($host, FILTER_VALIDATE_IP)) {
         $ips = array ($host);
@@ -173,289 +167,104 @@ function web_resolve($host) {
     return $ips[0];
 }
 
-function web_absolute_url($url, $base) {
-    $url = trim(preg_replace('~#.*$~s', '', trim($url)));
-    if ($url === '')
-        return '';
-    if (preg_match('~^[a-z][a-z0-9+.-]*:~i', $url))
-        return $url;
-    $b = parse_url($base);
-    if (!$b || !isset ($b['scheme'], $b['host']))
-        return '';
-    if (strncmp($url, '//', 2) === 0)
-        return $b['scheme'] . ':' . $url;
-    $root = $b['scheme'] . '://' . $b['host'] . (isset ($b['port']) ? ':' . $b['port'] : '');
-    $base_path = $b['path'] ?? '/';
-    if ($url[0] === '?')
-        return $root . $base_path . $url;
-    $suffix = '';
-    if (($pos = strpos($url, '?')) !== false) {
-        $suffix = substr($url, $pos);
-        $url = substr($url, 0, $pos);
-    }
-    $path = $url[0] === '/' ? $url : preg_replace('~[^/]*$~', '', $base_path) . $url;
-    $out = array ();
-    foreach (explode('/', $path) as $seg) {
-        if ($seg === '..') {
-            if (count($out) > 1)
-                array_pop($out);
-        }
-        elseif ($seg !== '.') {
-            $out[] = $seg;
-        }
-    }
-    return $root . '/' . ltrim(implode('/', $out), '/') . $suffix;
-}
-
-// 空格、控制字符和非 ASCII 字符转成 %XX，curl 才肯接受
+// 中文域名转成 punycode，空格和非 ASCII 字符转成 %XX，curl 才肯接受
 function web_clean_url($url) {
+    if (function_exists('idn_to_ascii') && preg_match('~^(https?://)([^/?#:]+)(.*)$~is', $url, $m) && preg_match('~[^\x20-\x7E]~', $m[2])) {
+        $host = idn_to_ascii($m[2], IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+        if ($host !== false)
+            $url = $m[1] . $host . $m[3];
+    }
     return preg_replace_callback('~[^\x21-\x7E]~', function ($m) {
         return rawurlencode($m[0]);
     }, $url);
 }
 
-// 抓取可能要等很久，先释放会话锁，免得同一用户的其他页面跟着卡住
-function web_release_session() {
-    if (session_status() !== PHP_SESSION_ACTIVE)
-        return;
-    if (function_exists('csrf_token'))
-        csrf_token();
-    session_write_close();
-}
-
-function web_mime($content_type) {
-    return strtolower(trim(explode(';', $content_type)[0]));
-}
-
-function web_type_allowed($type, $types) {
-    foreach ($types as $allowed) {
-        if ($type === $allowed || (substr($allowed, -1) === '/' && strncmp($type, $allowed, strlen($allowed)) === 0))
-            return true;
-    }
-    return false;
-}
-
-// 选项：post 表单字段；max_bytes 大小上限；types 需要正文的内容类型，其他类型只取响应头；
-// trusted 为真时第一跳免检（站长配置的 SearXNG 地址），跳转后的地址照常检查。
-// 所有跳转共用 timeout 秒的总时限。
-function web_fetch($url, $opts = array ()) {
+function web_fetch($url, $max_bytes = 0) {
     global $web;
     if (!function_exists('curl_init'))
         return array ('error' => '服务器没有开启 curl 扩展');
-    $post = $opts['post'] ?? null;
-    $max_bytes = $opts['max_bytes'] ?? $web['max_bytes'];
-    $types = $opts['types'] ?? null;
-    $deadline = microtime(true) + $web['timeout'];
-    web_release_session();
+    $max_bytes = $max_bytes ?: $web['max_bytes'];
     for ($hop = 0; $hop <= 5; $hop++) {
         $url = web_clean_url($url);
         $parts = parse_url($url);
         $scheme = strtolower($parts['scheme'] ?? '');
-        if (!$parts || !isset ($parts['host']) || ($scheme !== 'http' && $scheme !== 'https') || isset ($parts['user']) || isset ($parts['pass']))
+        if (!$parts || !isset ($parts['host']) || ($scheme !== 'http' && $scheme !== 'https') || isset ($parts['user']))
             return array ('error' => '网址无效');
-        $host = trim($parts['host'], '[]');
         $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
-        $resolve = array ();
-        if ($hop > 0 || empty ($opts['trusted'])) {
-            if ($port !== 80 && $port !== 443)
-                return array ('error' => '只能访问 80 和 443 端口');
-            $ip = web_resolve($host);
-            if (!$ip)
-                return array ('error' => '无法访问这个地址');
-            $resolve[] = $host . ':' . $port . ':' . (strpos($ip, ':') !== false ? '[' . $ip . ']' : $ip);
-        }
-        $left = $deadline - microtime(true);
-        if ($left <= 0)
-            return array ('error' => '连接超时，请稍后再试');
-        $status = 0;
-        $headers = array ();
+        if ($port !== 80 && $port !== 443)
+            return array ('error' => '只能访问 80 和 443 端口');
+        $host = trim($parts['host'], '[]');
+        $ip = web_resolve($host);
+        if (!$ip)
+            return array ('error' => '无法访问这个地址');
         $body = '';
-        $abort = '';
-        $ch = curl_init();
+        $ch = curl_init($url);
         curl_setopt_array($ch, array (
-            CURLOPT_URL => $url,
-            CURLOPT_RESOLVE => $resolve,
+            CURLOPT_RESOLVE => filter_var($host, FILTER_VALIDATE_IP) ? array () : array ($host . ':' . $port . ':' . (strpos($ip, ':') !== false ? '[' . $ip . ']' : $ip)),
             CURLOPT_PROXY => $web['proxy'],
-            CURLOPT_NOPROXY => 'localhost,127.0.0.1,::1',
-            CURLOPT_SUPPRESS_CONNECT_HEADERS => true,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_CONNECTTIMEOUT_MS => (int) (min(5, $left) * 1000),
-            CURLOPT_TIMEOUT_MS => (int) ($left * 1000),
+            CURLOPT_CONNECTTIMEOUT => min(5, $web['timeout']),
+            CURLOPT_TIMEOUT => $web['timeout'],
             CURLOPT_USERAGENT => $web['user_agent'],
             CURLOPT_HTTPHEADER => array ('Accept-Language: zh-CN,zh;q=0.9,en;q=0.6'),
             CURLOPT_ENCODING => '',
-            CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$status, &$headers, &$abort, $types) {
-                if (preg_match('~^HTTP/\S+\s+(\d+)~i', $line, $m)) {
-                    $status = (int) $m[1];
-                    $headers = array ();
-                }
-                elseif (($pos = strpos($line, ':')) !== false) {
-                    $headers[strtolower(trim(substr($line, 0, $pos)))] = trim(substr($line, $pos + 1));
-                }
-                elseif (trim($line) === '' && $types !== null && $status >= 200 && ($status < 300 || $status >= 400)
-                    && !web_type_allowed(web_mime($headers['content-type'] ?? ''), $types)) {
-                    $abort = 'type';
-                    return 0;
-                }
-                return strlen($line);
-            },
-            CURLOPT_WRITEFUNCTION => function ($ch, $data) use (&$body, &$abort, $max_bytes) {
+            CURLOPT_WRITEFUNCTION => function ($ch, $data) use (&$body, $max_bytes) {
                 $body .= $data;
-                if (strlen($body) > $max_bytes) {
-                    $abort = 'size';
-                    return 0;
-                }
-                return strlen($data);
+                return strlen($body) > $max_bytes ? 0 : strlen($data);
             }
         ));
-        if ($post !== null) {
-            curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
-        }
         $ok = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $type = (string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+        $next = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
         unset ($ch);
-        if ($abort === 'size')
-            return array ('error' => '内容太大，无法显示');
-        if ($ok === false && $abort === '')
+        if (strlen($body) > $max_bytes)
+            return array ('error' => '内容太大，无法显示', 'link' => $url);
+        if ($ok === false)
             return array ('error' => '连接失败，请稍后再试');
-        if ($status >= 300 && $status < 400 && isset ($headers['location'])) {
-            $url = web_absolute_url($headers['location'], $url);
-            $post = null;
+        if ($status >= 300 && $status < 400 && $next !== '') {
+            $url = $next;
             continue;
         }
         return array (
             'url' => $url,
             'status' => $status,
-            'type' => web_mime($headers['content-type'] ?? ''),
-            'content_type' => $headers['content-type'] ?? '',
-            'body' => $abort === '' ? $body : ''
+            'type' => strtolower(trim(explode(';', $type)[0])),
+            'content_type' => $type,
+            'body' => $body
         );
     }
     return array ('error' => '跳转次数太多');
 }
 
-// 网页声明的字符集名称（WHATWG 的别名）对应到 mbstring 的名称，不认识的返回空
-function web_charset_name($label) {
-    static $alias = array (
-        'utf-8' => 'UTF-8', 'utf8' => 'UTF-8', 'unicode-1-1-utf-8' => 'UTF-8',
-        'gbk' => 'GB18030', 'gb2312' => 'GB18030', 'gb_2312' => 'GB18030', 'gb_2312-80' => 'GB18030', 'x-gbk' => 'GB18030',
-        'cp936' => 'GB18030', 'euc-cn' => 'GB18030', 'chinese' => 'GB18030', 'csgb2312' => 'GB18030', 'iso-ir-58' => 'GB18030',
-        'gb18030' => 'GB18030',
-        'big5' => 'CP950', 'big5-hkscs' => 'CP950', 'cn-big5' => 'CP950', 'csbig5' => 'CP950', 'x-x-big5' => 'CP950',
-        'x-big5' => 'CP950', 'cp950' => 'CP950',
-        'iso-8859-1' => 'Windows-1252', 'iso8859-1' => 'Windows-1252', 'latin1' => 'Windows-1252', 'l1' => 'Windows-1252',
-        'us-ascii' => 'Windows-1252', 'ascii' => 'Windows-1252', 'windows-1252' => 'Windows-1252', 'cp1252' => 'Windows-1252',
-        'x-cp1252' => 'Windows-1252',
-        'utf-16' => 'UTF-16LE', 'utf-16le' => 'UTF-16LE', 'utf-16be' => 'UTF-16BE'
-    );
-    return $alias[strtolower(trim($label))] ?? '';
-}
-
-// 没有声明字符集或声明为 UTF-8 却不合法时，看高位字节有多少能组成合法的 UTF-8，
-// 大部分能组成就按 UTF-8（个别坏字节替换掉），否则按 GB18030
-function web_guess_charset($str) {
-    if (mb_check_encoding($str, 'UTF-8'))
-        return 'UTF-8';
-    $sample = substr($str, 0, 65536);
-    $high = preg_match_all('~[\x80-\xFF]~', $sample);
-    preg_match_all('~[\xC2-\xDF][\x80-\xBF]|[\xE0-\xEF][\x80-\xBF]{2}|[\xF0-\xF4][\x80-\xBF]{3}~', $sample, $m);
-    return strlen(implode('', $m[0])) * 5 >= $high * 4 ? 'UTF-8' : 'GB18030';
-}
-
-// 按 BOM、HTTP 头、页面里的声明依次确定字符集，转成 UTF-8；返回值一定是合法的 UTF-8
-function web_to_utf8($str, $content_type = '') {
+// 字符集：BOM、HTTP 头、页面里的声明依次确定，转成 UTF-8
+function web_to_utf8($str, $content_type) {
+    if (strncmp($str, "\xEF\xBB\xBF", 3) === 0)
+        return substr($str, 3);
     $charset = '';
-    if (strncmp($str, "\xEF\xBB\xBF", 3) === 0) {
-        $str = substr($str, 3);
-        $charset = 'UTF-8';
+    if (preg_match('~charset\s*=\s*["\']?\s*([\w.:-]+)~i', $content_type, $m)
+        || preg_match('~<meta\b[^>]*?charset\s*=\s*["\']?\s*([\w.:-]+)~i', substr($str, 0, 65536), $m))
+        $charset = strtolower($m[1]);
+    if (in_array($charset, array ('gb2312', 'gbk', 'x-gbk', 'cp936', 'euc-cn'), true))
+        $charset = 'gb18030';
+    // 能读到声明说明页面不是 UTF-16，这种声明和 UTF-8 一样处理
+    if (in_array($charset, array ('utf-8', 'utf8', 'utf-16', 'utf-16le', 'utf-16be', 'unicode'), true))
+        $charset = 'utf-8';
+    elseif ($charset === '')
+        $charset = mb_check_encoding($str, 'UTF-8') ? 'utf-8' : 'gb18030';
+    if ($charset !== 'utf-8') {
+        try {
+            $str = mb_convert_encoding($str, 'UTF-8', $charset);
+        }
+        catch (ValueError $e) {
+            // mbstring 不认识的字符集，按 UTF-8 处理
+        }
     }
-    elseif (strncmp($str, "\xFF\xFE", 2) === 0 || strncmp($str, "\xFE\xFF", 2) === 0) {
-        $charset = $str[0] === "\xFF" ? 'UTF-16LE' : 'UTF-16BE';
-        $str = substr($str, 2);
-    }
-    elseif (preg_match('~charset\s*=\s*["\']?\s*([\w.:-]+)~i', $content_type, $m)) {
-        $charset = web_charset_name($m[1]);
-    }
-    if ($charset === '' && preg_match('~<meta\b[^>]*?charset\s*=\s*["\']?\s*([\w.:-]+)|<\?xml\b[^>]*?encoding\s*=\s*["\']([\w.:-]+)~i', substr($str, 0, 65536), $m)) {
-        $charset = web_charset_name($m[1] !== '' ? $m[1] : $m[2]);
-    }
-    if ($charset === '' || $charset === 'UTF-8')
-        $charset = web_guess_charset($str);
-    if ($charset !== 'UTF-8')
-        $str = mb_convert_encoding($str, 'UTF-8', $charset);
     return mb_scrub($str, 'UTF-8');
 }
 
-// 非 ASCII 字符先转成实体再交给 libxml，页面里残留的字符集声明就不会让它换编码
-function web_dom($html) {
-    $doc = new DOMDocument();
-    $prev = libxml_use_internal_errors(true);
-    $html = mb_encode_numericentity($html, array (0x80, 0x10FFFF, 0, 0x1FFFFF), 'UTF-8');
-    $doc->loadHTML($html !== '' ? $html : '<html></html>', LIBXML_NONET | LIBXML_COMPACT);
-    libxml_clear_errors();
-    libxml_use_internal_errors($prev);
-    return $doc;
-}
-
-function web_token_encode($fields) {
-    return rtrim(strtr(base64_encode(http_build_query($fields)), '+/', '-_'), '=');
-}
-
-function web_token_decode($token, $allowed) {
-    parse_str((string) base64_decode(strtr($token, '-_', '+/'), true), $fields);
-    $out = array ();
-    foreach ($allowed as $key) {
-        if (isset ($fields[$key]) && is_string($fields[$key]))
-            $out[$key] = $fields[$key];
-    }
-    return $out;
-}
-
-// 各搜索源返回 results、next 和 none（页面明确写着没有结果）。
-// 没有结果也没有 none 的，多半是验证码或拦截页，报错且不缓存。
-function web_search($q, $next = '') {
-    global $web;
-    $key = 's' . $web['engine'] . "\n" . $q . "\n" . $next;
-    if ($data = web_cache_get($key))
-        return $data;
-    if (!web_rate_ok())
-        return array ('error' => '请求太频繁，请稍后再试');
-    switch ($web['engine']) {
-        case 'bing':
-            $data = web_search_bing($q, $next);
-            break;
-        case 'searxng':
-            $data = web_search_searxng($q, $next);
-            break;
-        default:
-            $data = web_search_duckduckgo($q, $next);
-    }
-    if (isset ($data['error']))
-        return $data;
-    if (!$data['results'] && !$data['none'])
-        return array ('error' => '搜索服务暂时拒绝了请求，请稍后再试');
-    unset ($data['none']);
-    web_cache_set($key, $data);
-    return $data;
-}
-
-function web_engine_name() {
-    global $web;
-    $names = array ('bing' => '必应', 'searxng' => 'SearXNG');
-    return $names[$web['engine']] ?? 'DuckDuckGo';
-}
-
-function web_search_fetch($url, $opts = array ()) {
-    $res = web_fetch($url, $opts);
-    if (!isset ($res['error']) && $res['status'] !== 200)
-        return array ('error' => '搜索服务暂时拒绝了请求，请稍后再试');
-    return $res;
-}
-
-function web_search_xpath($res) {
-    return new DOMXPath(web_dom(web_to_utf8($res['body'], $res['content_type'])));
-}
+// 搜索：必应国际版
 
 function web_bing_url($href) {
     if (strpos($href, '/ck/a?') === false)
@@ -467,18 +276,29 @@ function web_bing_url($href) {
     return (string) base64_decode(strtr(substr($u, 2), '-_', '+/'));
 }
 
-function web_search_bing($q, $next) {
+function web_search($q, $first = 0) {
     global $web;
+    $key = 's' . $q . "\n" . $first;
+    if ($data = web_cache_get($key))
+        return $data;
+    if (!web_rate_ok())
+        return array ('error' => '请求太频繁，请稍后再试');
     $params = array ('q' => $q, 'setlang' => $web['language']);
-    $first = (int) $next;
     if ($first > 1)
         $params['first'] = $first;
-    $res = web_search_fetch(rtrim($web['bing_url'], '/') . '/search?' . http_build_query($params));
+    $res = web_fetch('https://www.bing.com/search?' . http_build_query($params));
     if (isset ($res['error']))
         return $res;
-    if (parse_url($res['url'], PHP_URL_PATH) !== '/search')
-        return array ('error' => '必应跳转到了其他页面，请检查 bing_url 设置');
-    $xp = web_search_xpath($res);
+    // 被跳到首页、返回非 200，或者既没有结果也没写"没有结果"的，多半是被拦截了
+    $blocked = array ('error' => '必应暂时拒绝了请求，请稍后再试');
+    if ($res['status'] !== 200 || parse_url($res['url'], PHP_URL_PATH) !== '/search')
+        return $blocked;
+    $doc = new DOMDocument();
+    $prev = libxml_use_internal_errors(true);
+    $doc->loadHTML('<?xml encoding="UTF-8">' . web_to_utf8($res['body'], $res['content_type']), LIBXML_NONET | LIBXML_COMPACT);
+    libxml_clear_errors();
+    libxml_use_internal_errors($prev);
+    $xp = new DOMXPath($doc);
     $results = array ();
     foreach ($xp->query('//li[contains(concat(" ", normalize-space(@class), " "), " b_algo ")]') as $node) {
         $a = $xp->query('.//h2//a', $node)->item(0);
@@ -494,85 +314,15 @@ function web_search_bing($q, $next) {
             'snippet' => $snippet ? trim(preg_replace('~\s+~u', ' ', $snippet->textContent)) : ''
         );
     }
+    if (!$results && !$xp->query('//li[contains(concat(" ", normalize-space(@class), " "), " b_no ")]')->length)
+        return $blocked;
     $more = $xp->query('//a[contains(@class, "sb_pagN")]')->length > 0;
-    return array (
-        'results' => $results,
-        'next' => $results && $more ? (string) (max(1, $first) + 10) : '',
-        'none' => $xp->query('//li[contains(concat(" ", normalize-space(@class), " "), " b_no ")]')->length > 0
-    );
+    $data = array ('results' => $results, 'next' => $results && $more ? max(1, $first) + 10 : 0);
+    web_cache_set($key, $data);
+    return $data;
 }
 
-function web_search_duckduckgo($q, $next) {
-    global $web;
-    $fields = array ('q' => $q, 'kl' => $web['region']);
-    if ($next !== '')
-        $fields = array_merge(web_token_decode($next, array ('s', 'nextParams', 'v', 'o', 'dc', 'api', 'vqd', 'kl')), array ('q' => $q));
-    $res = web_search_fetch('https://html.duckduckgo.com/html/', array ('post' => $fields));
-    if (isset ($res['error']))
-        return $res;
-    $xp = web_search_xpath($res);
-    $results = array ();
-    foreach ($xp->query('//div[contains(concat(" ", normalize-space(@class), " "), " result ")]') as $node) {
-        if (strpos($node->getAttribute('class'), 'result--ad') !== false)
-            continue;
-        $a = $xp->query('.//a[contains(@class, "result__a")]', $node)->item(0);
-        if (!$a)
-            continue;
-        $href = $a->getAttribute('href');
-        if (strpos($href, 'uddg=') !== false) {
-            parse_str((string) parse_url($href, PHP_URL_QUERY), $query);
-            $href = is_string($query['uddg'] ?? null) ? $query['uddg'] : '';
-        }
-        if (!preg_match('~^https?://~i', $href))
-            continue;
-        $snippet = $xp->query('.//*[contains(@class, "result__snippet")]', $node)->item(0);
-        $results[] = array (
-            'title' => trim(preg_replace('~\s+~u', ' ', $a->textContent)),
-            'url' => $href,
-            'snippet' => $snippet ? trim(preg_replace('~\s+~u', ' ', $snippet->textContent)) : ''
-        );
-    }
-    $next_token = '';
-    foreach ($xp->query('//div[contains(@class, "nav-link")]//form') as $form) {
-        $submit = $xp->query('.//input[@type="submit"]', $form)->item(0);
-        if (!$submit || preg_match('~prev|上一~iu', $submit->getAttribute('value')))
-            continue;
-        $hidden = array ();
-        foreach ($xp->query('.//input[@type="hidden"]', $form) as $input)
-            $hidden[$input->getAttribute('name')] = $input->getAttribute('value');
-        $next_token = web_token_encode($hidden);
-    }
-    return array (
-        'results' => $results,
-        'next' => $next_token,
-        'none' => $xp->query('//*[contains(@class, "no-results")]')->length > 0
-    );
-}
-
-function web_search_searxng($q, $next) {
-    global $web;
-    if ($web['searxng_url'] === '')
-        return array ('error' => '没有设置 SearXNG 地址');
-    $page = max(1, (int) $next);
-    $url = rtrim($web['searxng_url'], '/') . '/search?' . http_build_query(array ('q' => $q, 'format' => 'json', 'pageno' => $page, 'language' => $web['language']));
-    $res = web_search_fetch($url, array ('trusted' => true));
-    if (isset ($res['error']))
-        return $res;
-    $json = json_decode($res['body'], true);
-    if (!is_array($json) || !isset ($json['results']) || !is_array($json['results']))
-        return array ('error' => 'SearXNG 没有返回 JSON，请检查是否开启了 json 格式');
-    $results = array ();
-    foreach ($json['results'] as $item) {
-        if (!is_array($item) || !is_string($item['url'] ?? null) || !preg_match('~^https?://~i', $item['url']))
-            continue;
-        $results[] = array (
-            'title' => trim((string) ($item['title'] ?? $item['url'])),
-            'url' => $item['url'],
-            'snippet' => trim((string) ($item['content'] ?? ''))
-        );
-    }
-    return array ('results' => $results, 'next' => $results ? (string) ($page + 1) : '', 'none' => true);
-}
+// 网页：用 Readability 提取正文，再转成简单的 XHTML 段落分页显示
 
 function web_article($url) {
     $key = 'a' . $url;
@@ -580,127 +330,41 @@ function web_article($url) {
         return $data;
     if (!web_rate_ok())
         return array ('error' => '请求太频繁，请稍后再试');
-    $res = web_fetch($url, array ('types' => array ('', 'text/html', 'application/xhtml+xml', 'text/plain')));
+    $res = web_fetch($url);
     if (isset ($res['error']))
         return $res;
     if ($res['status'] >= 400)
         return array ('error' => '对方网站返回错误 ' . $res['status']);
-    $type = $res['type'];
-    if (strncmp($type, 'image/', 6) === 0)
-        $data = array ('kind' => 'image', 'url' => $res['url'], 'title' => web_short_url($res['url']));
-    elseif ($type === 'text/plain')
-        $data = web_plain_text($res);
-    elseif ($type === '' || $type === 'text/html' || $type === 'application/xhtml+xml')
-        $data = web_readable($res);
-    else
-        return array ('error' => '这个链接不是网页（' . web_esc($type) . '）', 'link' => $res['url']);
-    web_cache_set($key, $data);
-    return $data;
-}
-
-// 把一段文字切成不超过 $limit 字节的几段，不会切断字符
-function web_text_chunks($text, $limit) {
-    $limit = max(500, (int) $limit); // page_bytes 配得太小时，切出空段会死循环
-    $out = array ();
-    while (strlen($text) > $limit) {
-        $cut = mb_strcut($text, 0, $limit, 'UTF-8');
-        $out[] = $cut;
-        $text = (string) substr($text, strlen($cut));
-    }
-    if ($text !== '')
-        $out[] = $text;
-    return $out;
-}
-
-function web_plain_text($res) {
-    global $web;
-    $blocks = array ();
-    foreach (preg_split('~\R{2,}~u', trim(web_to_utf8($res['body'], $res['content_type']))) as $para) {
-        foreach (web_text_chunks(trim($para), $web['page_bytes']) as $chunk) {
-            $lines = array_map('web_esc', preg_split('~\R~u', trim($chunk)));
-            if (implode('', $lines) !== '')
-                $blocks[] = '<p>' . implode('<br/>', $lines) . '</p>';
-        }
-    }
-    return array ('kind' => 'html', 'url' => $res['url'], 'title' => web_short_url($res['url']), 'pages' => web_paginate($blocks));
-}
-
-// 懒加载图片的真实地址常放在 data-src 等属性里，src 只是占位图（data: 或 blank.gif 之类）
-function web_image_src(DOMElement $img) {
-    foreach (array ('data-src', 'data-original', 'data-lazy-src', 'src') as $attr) {
-        $src = trim($img->getAttribute($attr));
-        if ($src !== '' && strncasecmp($src, 'data:', 5) !== 0
-            && !preg_match('~(?:^|/)(?:blank|none|spacer|pixel|placeholder|transparent|loading|lazy)[^/]*\.(?:gif|png|svg)(?:\?|$)~i', $src))
-            return $src;
-    }
-    return '';
-}
-
-// 页面只解析一次：标题、<base> 和整页内容都从同一个 DOM 取；
-// 再用正文提取库挑出正文，正文太少（只挑中页脚之类）时显示整页
-function web_readable($res) {
-    global $web;
-    $doc = web_dom(web_to_utf8($res['body'], $res['content_type']));
-    $xp = new DOMXPath($doc);
-    $base = $res['url'];
-    $node = $xp->query('//base[@href]')->item(0);
-    if ($node && preg_match('~^https?://~i', $href = web_absolute_url($node->getAttribute('href'), $res['url'])))
-        $base = $href;
-    $node = $xp->query('//title')->item(0);
-    $title = $node ? $node->textContent : '';
-    // 图片的真实地址统一写回 src，正文提取库和渲染器看到的是同一个地址
-    foreach (iterator_to_array($doc->getElementsByTagName('img')) as $img) {
-        $src = web_image_src($img);
-        if ($src !== '')
-            $img->setAttribute('src', $src);
-        else
-            $img->parentNode->removeChild($img);
-    }
-    $renderer = new web_renderer($base, $web['page_bytes']);
-    $blocks = $renderer->render($doc);
-    $article = web_extract($doc, $base);
-    if ($article) {
-        $len = web_text_length($article['blocks']);
-        if ($len >= 200 && ($len >= 1000 || $len * 5 >= web_text_length($blocks))) {
-            $blocks = $article['blocks'];
-            if ($article['title'] !== '')
-                $title = $article['title'];
-        }
-    }
-    $title = trim(preg_replace('~\s+~u', ' ', $title));
-    return array (
-        'kind' => 'html',
-        'url' => $res['url'],
-        'title' => $title !== '' ? $title : web_short_url($res['url']),
-        'pages' => web_paginate($blocks)
-    );
-}
-
-// 正文提取库：用 libxml 解析已经整理过的页面；耗时随元素数急剧增长，元素太多的页面跳过
-function web_extract(DOMDocument $doc, $base) {
-    global $web;
-    if ($doc->getElementsByTagName('*')->length > 10000)
-        return null;
+    if (!in_array($res['type'], array ('', 'text/html', 'application/xhtml+xml'), true))
+        return array ('error' => '这个链接不是网页（' . web_esc($res['type']) . '）', 'link' => $res['url']);
+    $html = web_to_utf8($res['body'], $res['content_type']);
+    // Readability 的耗时随元素数急剧增长，元素太多的页面直接放弃
+    if (substr_count($html, '<') > 20000)
+        return array ('error' => '网页太复杂，无法提取正文', 'link' => $res['url']);
     $level = error_reporting(error_reporting() & ~E_DEPRECATED);
     try {
         $conf = new Configuration();
-        $conf->setParser('libxml')->setFixRelativeURLs(false)->setArticleByLine(false);
+        $conf->setFixRelativeURLs(true)->setOriginalURL($res['url'])->setArticleByLine(false);
         $readability = new Readability($conf);
-        $readability->parse($doc->saveHTML());
-        $renderer = new web_renderer($base, $web['page_bytes']);
-        return array ('title' => (string) $readability->getTitle(), 'blocks' => $renderer->render($readability->getDOMDocument()));
+        $readability->parse($html);
+        $render = new web_render();
+        $render->box($readability->getDOMDocument());
+        $render->end();
+        $title = trim(preg_replace('~\s+~u', ' ', (string) $readability->getTitle()));
     }
     catch (Throwable $e) {
-        return null;
+        return array ('error' => '无法提取这个网页的正文', 'link' => $res['url']);
     }
     finally {
         error_reporting($level);
     }
-}
-
-function web_text_length($blocks) {
-    $text = html_entity_decode(strip_tags(implode(' ', $blocks)), ENT_QUOTES, 'UTF-8');
-    return mb_strlen(preg_replace('~\s+~u', '', $text), 'UTF-8');
+    $data = array (
+        'url' => $res['url'],
+        'title' => $title !== '' ? $title : web_short_url($res['url']),
+        'pages' => web_paginate($render->blocks)
+    );
+    web_cache_set($key, $data);
+    return $data;
 }
 
 function web_paginate($blocks) {
@@ -729,6 +393,151 @@ function web_page_nav($url, $page, $total) {
     return implode(' | ', $out);
 }
 
+// 把正文 DOM 转成一段段合格的 XHTML：只保留 b、i、a、br 和 pre，属性全部去掉，
+// 链接改走 read.php，图片换成 [图N] 链接。原版用 strip_tags 做这件事，但它不去属性、
+// 不保证标签闭合，也没法按段落分页
+class web_render {
+    public $blocks = array ();
+    private $images = array ();
+    private $buf = '';
+    // 里面是一个个段落的容器
+    private static $box = array (
+        'html' => 1, 'body' => 1, 'div' => 1, 'section' => 1, 'article' => 1, 'main' => 1, 'header' => 1, 'footer' => 1,
+        'figure' => 1, 'table' => 1, 'thead' => 1, 'tbody' => 1, 'tfoot' => 1, 'tr' => 1, 'ul' => 1, 'ol' => 1, 'dl' => 1,
+        'blockquote' => 1, 'center' => 1, 'details' => 1, 'fieldset' => 1, 'form' => 1
+    );
+    // 自成一段的元素
+    private static $para = array (
+        'p' => 1, 'h1' => 1, 'h2' => 1, 'h3' => 1, 'h4' => 1, 'h5' => 1, 'h6' => 1, 'li' => 1, 'pre' => 1,
+        'dt' => 1, 'dd' => 1, 'figcaption' => 1, 'caption' => 1, 'address' => 1, 'summary' => 1
+    );
+    private static $skip = array (
+        'head' => 1, 'script' => 1, 'style' => 1, 'noscript' => 1, 'template' => 1, 'iframe' => 1, 'svg' => 1,
+        'math' => 1, 'canvas' => 1, 'object' => 1, 'embed' => 1, 'video' => 1, 'audio' => 1, 'input' => 1,
+        'button' => 1, 'select' => 1, 'textarea' => 1
+    );
+
+    // 容器：段落各自成段，散落的文字和行内元素合成一段，容器里直接的 <br> 也分段
+    function box(DOMNode $node) {
+        foreach ($node->childNodes as $child) {
+            $tag = $child instanceof DOMElement ? strtolower($child->nodeName) : '';
+            if (isset (self::$box[$tag])) {
+                $this->end();
+                $this->box($child);
+                $this->end();
+            }
+            elseif (isset (self::$para[$tag])) {
+                $this->end();
+                $this->buf = $tag === 'pre' ? $this->inline($child, true) : $this->node($child, false);
+                $this->end($tag === 'pre');
+            }
+            elseif ($tag === 'br') {
+                $this->end();
+            }
+            else {
+                $this->buf .= $this->node($child, false);
+            }
+        }
+    }
+
+    function end($pre = false) {
+        $html = $this->buf;
+        $this->buf = '';
+        if (!$pre)
+            $html = preg_replace(array ('~^(?:\s|<br/>)+|(?:\s|<br/>)+$~u', '~(?:<br/>\s*){3,}~u'), array ('', '<br/><br/>'), $html);
+        if (trim(strip_tags($html)) === '')
+            return;
+        $this->blocks[] = $pre ? '<pre>' . trim($html, "\r\n") . '</pre>' : '<p>' . $html . '</p>';
+    }
+
+    // 行内内容：返回 XHTML 字符串。$after 收集链接里的图片，等链接结束后再输出，因为链接不能嵌套
+    private function inline(DOMNode $node, $pre, $in_a = false, &$after = null) {
+        $out = '';
+        foreach ($node->childNodes as $child)
+            $out .= $this->node($child, $pre, $in_a, $after);
+        return $out;
+    }
+
+    private function node(DOMNode $node, $pre, $in_a = false, &$after = null) {
+        if ($node instanceof DOMText)
+            return web_esc($pre ? $node->data : preg_replace('~\s+~u', ' ', $node->data));
+        if (!$node instanceof DOMElement)
+            return '';
+        $tag = strtolower($node->nodeName);
+        if (isset (self::$skip[$tag]))
+            return '';
+        switch ($tag) {
+            case 'br':
+                return $pre ? "\n" : '<br/>';
+            case 'img':
+                $html = $this->image($node);
+                if (!$in_a)
+                    return $html;
+                $after .= $html;
+                return '';
+            case 'a':
+                $url = $node->getAttribute('href');
+                if ($in_a || !preg_match('~^https?://~i', $url))
+                    return $this->inline($node, $pre, $in_a, $after);
+                $imgs = '';
+                $inner = $this->inline($node, $pre, true, $imgs);
+                if (trim(strip_tags($inner)) === '')
+                    $inner = $imgs !== '' ? '[链接]' : '';
+                return ($inner !== '' ? '<a href="' . web_read_link($url) . '">' . $inner . '</a>' : '') . $imgs;
+            case 'b':
+            case 'strong':
+            case 'h1':
+            case 'h2':
+            case 'h3':
+            case 'h4':
+            case 'h5':
+            case 'h6':
+                return $this->wrap('b', $this->inline($node, $pre, $in_a, $after));
+            case 'i':
+            case 'em':
+                return $this->wrap('i', $this->inline($node, $pre, $in_a, $after));
+            case 'td':
+            case 'th':
+                return ' ' . $this->inline($node, $pre, $in_a, $after) . ' ';
+            case 'li':
+                return '<br/>' . $this->bullet($node) . $this->inline($node, $pre, $in_a, $after) . '<br/>';
+        }
+        $inner = $this->inline($node, $pre || $tag === 'pre', $in_a, $after);
+        // 行内元素里套着的块级元素，前后换行
+        return isset (self::$box[$tag]) || isset (self::$para[$tag]) ? '<br/>' . $inner . '<br/>' : $inner;
+    }
+
+    private function wrap($tag, $inner) {
+        return trim(strip_tags($inner)) === '' ? $inner : '<' . $tag . '>' . $inner . '</' . $tag . '>';
+    }
+
+    private function image(DOMElement $node) {
+        $url = $node->getAttribute('src') ?: preg_split('~\s+~', trim(explode(',', $node->getAttribute('srcset'))[0]))[0];
+        if (!preg_match('~^https?://~i', $url))
+            return '';
+        $n = array_search($url, $this->images, true);
+        if ($n === false) {
+            $this->images[] = $url;
+            $n = count($this->images) - 1;
+        }
+        return ' <a href="' . web_image_link($url) . '">[图' . ($n + 1) . ']</a> ';
+    }
+
+    private function bullet(DOMElement $node) {
+        $parent = $node->parentNode;
+        if (!$parent instanceof DOMElement || strtolower($parent->nodeName) !== 'ol')
+            return '· ';
+        $n = is_numeric($parent->getAttribute('start')) ? (int) $parent->getAttribute('start') : 1;
+        for ($prev = $node->previousSibling; $prev; $prev = $prev->previousSibling) {
+            if ($prev instanceof DOMElement && strtolower($prev->nodeName) === 'li')
+                $n++;
+        }
+        return $n . '. ';
+    }
+}
+
+// 图片：缩小成 JPEG 缓存起来
+
 function web_image($url) {
     global $web;
     $file = web_cache_file('i' . $url, 'jpg');
@@ -738,14 +547,13 @@ function web_image($url) {
         return array ('error' => '服务器没有开启 gd 扩展');
     if (!web_rate_ok())
         return array ('error' => '请求太频繁，请稍后再试');
-    $res = web_fetch($url, array ('max_bytes' => $web['image_max_bytes'], 'types' => array ('image/')));
+    $res = web_fetch($url, $web['image_max_bytes']);
     if (isset ($res['error']))
         return $res;
-    if ($res['status'] >= 400 || strncmp($res['type'], 'image/', 6) !== 0)
-        return array ('error' => '无法获取图片');
-    $size = @getimagesizefromstring($res['body']);
+    // 不看 Content-Type：不少图床返回 application/octet-stream，能解出图片尺寸就算图片
+    $size = $res['status'] < 400 ? @getimagesizefromstring($res['body']) : false;
     if (!$size || $size[0] < 1 || $size[1] < 1 || $size[0] * $size[1] > 25000000)
-        return array ('error' => '无法处理这张图片');
+        return array ('error' => '无法获取图片');
     $src = @imagecreatefromstring($res['body']);
     if (!$src)
         return array ('error' => '无法处理这种图片格式');
@@ -756,255 +564,10 @@ function web_image($url) {
     $dst = imagecreatetruecolor($dw, $dh);
     imagefill($dst, 0, 0, imagecolorallocate($dst, 255, 255, 255));
     imagecopyresampled($dst, $src, 0, 0, 0, 0, $dw, $dh, $w, $h);
-    $tmp = $file . '.' . getmypid() . '.tmp';
-    if (!imagejpeg($dst, $tmp, $web['image_quality']) || !@rename($tmp, $file)) {
-        @unlink($tmp);
-        ob_start();
-        imagejpeg($dst, null, $web['image_quality']);
-        return array ('data' => ob_get_clean());
-    }
+    ob_start();
+    imagejpeg($dst, null, $web['image_quality']);
+    $data = ob_get_clean();
+    @file_put_contents($file, $data, LOCK_EX);
     web_cache_clean();
-    return array ('file' => $file);
-}
-
-// 把 DOM 转成简单的段落。b、i、a 记在一个栈里，用到时才输出开始标签；
-// 换段时关闭已输出的标签，下一段有内容时再重新打开，所以链接或粗体里套着块级元素也能保留
-class web_renderer {
-    private $base;
-    private $limit;
-    private $images = array ();
-    private $blocks = array ();
-    private $line = '';
-    private $prefix = '';
-    private $stack = array ();
-    private $pending = '';
-    private $quote = 0;
-    private $pre = 0;
-    private static $skip = array (
-        'title' => 1, 'meta' => 1, 'link' => 1, 'base' => 1, 'script' => 1, 'style' => 1, 'noscript' => 1, 'template' => 1,
-        'iframe' => 1, 'frame' => 1, 'svg' => 1, 'math' => 1, 'canvas' => 1, 'object' => 1, 'embed' => 1, 'video' => 1,
-        'audio' => 1, 'map' => 1, 'input' => 1, 'button' => 1, 'select' => 1, 'textarea' => 1,
-        'nav' => 1, 'aside' => 1
-    );
-    private static $block = array (
-        'html' => 1, 'head' => 1, 'body' => 1, 'p' => 1, 'div' => 1, 'section' => 1, 'article' => 1, 'main' => 1, 'header' => 1,
-        'footer' => 1, 'figure' => 1, 'figcaption' => 1, 'address' => 1, 'center' => 1, 'details' => 1, 'summary' => 1,
-        'form' => 1, 'fieldset' => 1, 'legend' => 1, 'ul' => 1, 'ol' => 1, 'dl' => 1, 'dt' => 1, 'dd' => 1, 'hr' => 1,
-        'table' => 1, 'thead' => 1, 'tbody' => 1, 'tfoot' => 1, 'tr' => 1, 'caption' => 1
-    );
-
-    function __construct($base, $limit) {
-        $this->base = $base;
-        $this->limit = $limit;
-    }
-
-    function render(DOMNode $root) {
-        $this->children($root);
-        $this->flush();
-        return $this->blocks;
-    }
-
-    private function children(DOMNode $node) {
-        foreach ($node->childNodes as $child)
-            $this->node($child);
-    }
-
-    private function node(DOMNode $node) {
-        if ($node instanceof DOMText) {
-            $this->text($node->data);
-            return;
-        }
-        if (!$node instanceof DOMElement)
-            return;
-        $tag = strtolower($node->nodeName);
-        if (isset (self::$skip[$tag]))
-            return;
-        switch ($tag) {
-            case 'br':
-                $this->write($this->pre ? "\n" : '<br/>');
-                return;
-            case 'img':
-                $this->image($node);
-                return;
-            case 'a':
-                $this->link($node);
-                return;
-            case 'b':
-            case 'strong':
-                $this->inline($node, 'b', '<b>');
-                return;
-            case 'i':
-            case 'em':
-                $this->inline($node, 'i', '<i>');
-                return;
-            case 'td':
-            case 'th':
-                $this->text(' ');
-                $this->children($node);
-                return;
-            case 'h1':
-            case 'h2':
-            case 'h3':
-            case 'h4':
-            case 'h5':
-            case 'h6':
-                $this->flush();
-                $this->inline($node, 'b', '<b>');
-                $this->flush();
-                return;
-            case 'li':
-                $this->flush();
-                $this->prefix = $this->bullet($node);
-                $this->children($node);
-                $this->flush();
-                $this->prefix = '';
-                return;
-            case 'pre':
-            case 'blockquote':
-                $counter = $tag === 'pre' ? 'pre' : 'quote';
-                $this->flush();
-                $this->$counter++;
-                $this->children($node);
-                $this->flush();
-                $this->$counter--;
-                return;
-        }
-        if (isset (self::$block[$tag])) {
-            $this->flush();
-            $this->children($node);
-            $this->flush();
-            return;
-        }
-        $this->children($node);
-    }
-
-    private function text($str) {
-        if (!$this->pre)
-            $str = preg_replace('~\s+~u', ' ', $str);
-        if (trim($str) === '') {
-            if ($this->pre)
-                $this->line .= $str;
-            elseif ($this->line !== '' && substr($this->line, -1) !== ' ')
-                $this->line .= ' ';
-            return;
-        }
-        foreach (web_text_chunks($str, $this->limit) as $chunk) {
-            if (strlen($this->line) + strlen($chunk) > $this->limit)
-                $this->flush();
-            $this->write(web_esc($chunk));
-        }
-    }
-
-    // 写入内容前，先输出栈里还没输出的开始标签
-    private function write($html) {
-        foreach ($this->stack as $i => $item) {
-            if (!$item['open']) {
-                $this->line .= $item['html'];
-                $this->stack[$i]['open'] = $this->stack[$i]['used'] = true;
-            }
-        }
-        $this->line .= $html;
-    }
-
-    private function push($tag, $html) {
-        $this->stack[] = array ('tag' => $tag, 'html' => $html, 'open' => false, 'used' => false);
-    }
-
-    private function pop() {
-        $item = array_pop($this->stack);
-        if ($item['open'])
-            $this->line .= '</' . $item['tag'] . '>';
-        return $item;
-    }
-
-    private function inside($tag) {
-        foreach ($this->stack as $item) {
-            if ($item['tag'] === $tag)
-                return true;
-        }
-        return false;
-    }
-
-    private function inline(DOMElement $node, $tag, $html) {
-        $this->push($tag, $html);
-        $this->children($node);
-        $this->pop();
-    }
-
-    // 链接不能嵌套：链接里的图片先记下，链接结束后再输出
-    private function link(DOMElement $node) {
-        $url = web_absolute_url($node->getAttribute('href'), $this->base);
-        if ($this->inside('a') || !preg_match('~^https?://~i', $url)) {
-            $this->children($node);
-            return;
-        }
-        $this->push('a', '<a href="' . web_read_link($url) . '">');
-        $this->children($node);
-        $item = end($this->stack);
-        if (!$item['used']) {
-            // 链接里没有文字：用 title 或图片的 alt 当文字；什么都没有的图标链接直接丢掉
-            $img = $node->getElementsByTagName('img')->item(0);
-            $label = trim(preg_replace('~\s+~u', ' ', $node->getAttribute('title') ?: ($img ? $img->getAttribute('alt') : '')));
-            if ($label !== '' || $img)
-                $this->write($label !== '' ? web_esc(mb_strimwidth($label, 0, 40, '…', 'UTF-8')) : '[链接]');
-        }
-        $this->pop();
-        if ($this->pending !== '') {
-            $pending = $this->pending;
-            $this->pending = '';
-            $this->write($pending);
-        }
-    }
-
-    private function image(DOMElement $node) {
-        $url = web_absolute_url($node->getAttribute('src'), $this->base);
-        if (!preg_match('~^https?://~i', $url))
-            return;
-        $n = array_search($url, $this->images, true);
-        if ($n === false) {
-            $this->images[] = $url;
-            $n = count($this->images) - 1;
-        }
-        $html = ' <a href="' . web_image_link($url) . '">[图' . ($n + 1) . ']</a> ';
-        if ($this->inside('a'))
-            $this->pending .= $html;
-        else
-            $this->write($html);
-    }
-
-    private function bullet(DOMElement $node) {
-        $parent = $node->parentNode;
-        if (!$parent instanceof DOMElement || strtolower($parent->nodeName) !== 'ol')
-            return '· ';
-        $start = trim($parent->getAttribute('start'));
-        $n = is_numeric($start) ? (int) $start : 1;
-        for ($prev = $node->previousSibling; $prev; $prev = $prev->previousSibling) {
-            if ($prev instanceof DOMElement && strtolower($prev->nodeName) === 'li')
-                $n++;
-        }
-        return $n . '. ';
-    }
-
-    // 结束当前段落：关闭已输出的行内标签，下一段有内容时再重新打开
-    private function flush() {
-        for ($i = count($this->stack) - 1; $i >= 0; $i--) {
-            if ($this->stack[$i]['open']) {
-                $this->line .= '</' . $this->stack[$i]['tag'] . '>';
-                $this->stack[$i]['open'] = false;
-            }
-        }
-        $line = $this->line . $this->pending;
-        $this->line = $this->pending = '';
-        $line = $this->pre ? rtrim($line) : preg_replace('~^(?:\s|<br/>)+|(?:\s|<br/>)+$~u', '', $line);
-        if (trim(strip_tags($line)) === '')
-            return;
-        $line = $this->prefix . $line;
-        $this->prefix = '';
-        if ($this->pre)
-            $this->blocks[] = '<pre>' . ltrim($line, "\r\n") . '</pre>';
-        elseif ($this->quote)
-            $this->blocks[] = '<div class="quote">' . $line . '</div>';
-        else
-            $this->blocks[] = '<p>' . $line . '</p>';
-    }
+    return array ('data' => $data);
 }

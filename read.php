@@ -27,9 +27,6 @@ echo web_url_form($url);
 if ($error) {
     echo display_error($error, isset ($article['link']) ? '<a href="' . web_esc($article['link']) . '">直接打开这个链接</a>' : '');
 }
-elseif ($article['kind'] === 'image') {
-    echo '<div class="menu"><a href="' . web_image_link($article['url']) . '"><img src="' . web_image_link($article['url']) . '" alt="图片"/></a></div>';
-}
 else {
     $total = count($article['pages']);
     $page = min($page, $total);

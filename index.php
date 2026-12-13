@@ -7,7 +7,7 @@ require_once '../incfiles/core.php';
 require_once 'functions.php';
 
 $q = mb_substr(web_input('q'), 0, 200);
-$next = web_input('n');
+$next = (int) web_input('n');
 $error = web_access_error();
 $search = false;
 if (!$error && $q !== '') {
@@ -32,14 +32,14 @@ elseif ($search) {
             '<span class="gray">' . web_esc(web_short_url($item['url'])) . '</span>' .
             ($item['snippet'] !== '' ? '<br/>' . web_esc($item['snippet']) : '') . '</div>';
     }
-    if ($search['next'] !== '')
-        echo '<div class="phdr"><a href="index.php?q=' . rawurlencode($q) . '&amp;n=' . rawurlencode($search['next']) . '">下一页</a></div>';
+    if ($search['next'])
+        echo '<div class="phdr"><a href="index.php?q=' . rawurlencode($q) . '&amp;n=' . $search['next'] . '">下一页</a></div>';
 }
 else {
     echo '<div class="phdr"><b>直接打开网址</b></div>';
     echo web_url_form();
     echo '<div class="menu">网页会被转换成简单的文字页面，图片可以单独点开查看。</div>';
 }
-echo '<div class="menu"><span class="gray">搜索结果来自 ' . web_engine_name() . '</span></div>';
+echo '<div class="menu"><span class="gray">搜索结果来自必应</span></div>';
 
 require_once '../incfiles/end.php';
