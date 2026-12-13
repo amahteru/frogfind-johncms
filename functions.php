@@ -13,8 +13,12 @@ function web_esc($str) {
     return htmlspecialchars((string) $str, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-function web_read_link($url, $page = 1) {
-    return 'read.php?u=' . rawurlencode($url) . ($page > 1 ? '&amp;page=' . $page : '');
+function web_read_link($url, $page = 1, $back = '') {
+    return 'read.php?u=' . rawurlencode($url) . ($page > 1 ? '&amp;page=' . $page : '') . ($back !== '' ? '&amp;' . $back : '');
+}
+
+function web_back($q, $n) {
+    return $q !== '' ? 'q=' . rawurlencode($q) . ($n > 1 ? '&amp;n=' . $n : '') : '';
 }
 
 function web_image_link($url) {
@@ -414,13 +418,13 @@ function web_paginate($blocks) {
     return $pages;
 }
 
-function web_page_nav($url, $page, $total) {
+function web_page_nav($url, $page, $total, $back) {
     $out = array ();
     if ($page > 1)
-        $out[] = '<a href="' . web_read_link($url, $page - 1) . '">上一页</a>';
+        $out[] = '<a href="' . web_read_link($url, $page - 1, $back) . '">上一页</a>';
     $out[] = $page . '/' . $total;
     if ($page < $total)
-        $out[] = '<a href="' . web_read_link($url, $page + 1) . '">下一页</a>';
+        $out[] = '<a href="' . web_read_link($url, $page + 1, $back) . '">下一页</a>';
     return implode(' | ', $out);
 }
 

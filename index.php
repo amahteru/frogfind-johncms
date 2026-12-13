@@ -28,7 +28,7 @@ elseif ($search) {
     if (!$search['results'])
         echo '<div class="menu">没有找到相关结果</div>';
     foreach ($search['results'] as $item) {
-        echo '<div class="menu"><a href="' . web_read_link($item['url']) . '">' . web_esc($item['title'] !== '' ? $item['title'] : $item['url']) . '</a><br/>' .
+        echo '<div class="menu"><a href="' . web_read_link($item['url'], 1, web_back($q, $next)) . '">' . web_esc($item['title'] !== '' ? $item['title'] : $item['url']) . '</a><br/>' .
             '<span class="gray">' . web_esc(web_short_url($item['url'])) . '</span>' .
             ($item['snippet'] !== '' ? '<br/>' . web_esc($item['snippet']) : '') . '</div>';
     }
@@ -38,7 +38,6 @@ elseif ($search) {
 else {
     echo '<div class="phdr"><b>直接打开网址</b></div>';
     echo web_url_form();
-    echo '<div class="menu">网页会被转换成简单的文字页面，图片可以单独点开查看。</div>';
 }
 echo '<div class="menu"><span class="gray">搜索结果来自必应</span></div>';
 
