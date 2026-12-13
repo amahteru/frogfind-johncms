@@ -5,7 +5,6 @@ defined('_IN_JOHNCMS') or die('禁止直接访问');
 require_once __DIR__ . '/vendor/autoload.php';
 
 use fivefilters\Readability\Configuration;
-use fivefilters\Readability\ParseException;
 use fivefilters\Readability\Readability;
 
 $web = array_merge(require __DIR__ . '/config.example.php', is_file(__DIR__ . '/config.php') ? require __DIR__ . '/config.php' : array ());
@@ -286,6 +285,20 @@ function web_dom($html) {
     return $doc;
 }
 
+function web_dom_depth(DOMNode $root) {
+    $max = 0;
+    $stack = array (array ($root, 0));
+    while ($stack) {
+        list ($node, $depth) = array_pop($stack);
+        $max = max($max, $depth);
+        foreach ($node->childNodes as $child) {
+            if ($child instanceof DOMElement)
+                $stack[] = array ($child, $depth + 1);
+        }
+    }
+    return $max;
+}
+
 function web_token_encode($fields) {
     return rtrim(strtr(base64_encode(http_build_query($fields)), '+/', '-_'), '=');
 }
@@ -349,6 +362,8 @@ function web_search_bing($q, $next) {
         return $res;
     if ($res['status'] !== 200)
         return array ('error' => '搜索服务暂时拒绝了请求，请稍后再试');
+    if (parse_url($res['url'], PHP_URL_PATH) !== '/search')
+        return array ('error' => '必应跳转到了其他页面，请检查 bing_url 设置');
     $xp = new DOMXPath(web_dom($res['body']));
     $results = array ();
     foreach ($xp->query('//li[contains(concat(" ", normalize-space(@class), " "), " b_algo ")]') as $node) {
@@ -365,6 +380,8 @@ function web_search_bing($q, $next) {
             'snippet' => $snippet ? trim(preg_replace('~\s+~u', ' ', $snippet->textContent)) : ''
         );
     }
+    if (!$results && !$xp->query('//li[contains(concat(" ", normalize-space(@class), " "), " b_no ")]')->length)
+        return array ('error' => '搜索服务暂时拒绝了请求，请稍后再试');
     $more = $xp->query('//a[contains(@class, "sb_pagN")]')->length > 0;
     return array ('results' => $results, 'next' => $results && $more ? (string) (max(1, $first) + 10) : '');
 }
@@ -409,7 +426,7 @@ function web_search_duckduckgo($q, $next) {
             $hidden[$input->getAttribute('name')] = $input->getAttribute('value');
         $next_token = web_token_encode($hidden);
     }
-    if (!$results && $res['status'] !== 200)
+    if (!$results && ($res['status'] !== 200 || !$xp->query('//*[contains(@class, "no-results")]')->length))
         return array ('error' => '搜索服务暂时拒绝了请求，请稍后再试');
     return array ('results' => $results, 'next' => $next_token);
 }
@@ -483,6 +500,11 @@ function web_readable($res) {
     $content = null;
     $level = error_reporting(error_reporting() & ~E_DEPRECATED);
     try {
+        // 正文提取库的耗时随元素数和嵌套深度急剧增长，异常页面直接显示整页
+        // libxml 只保留 256 层嵌套，到顶说明嵌套异常
+        $probe = web_dom($html);
+        if ($probe->getElementsByTagName('*')->length > 10000 || web_dom_depth($probe) >= 256)
+            throw new RuntimeException('page too complex');
         $conf = new Configuration();
         $conf->setFixRelativeURLs(true)->setOriginalURL($res['url'])->setArticleByLine(false);
         $readability = new Readability($conf);
@@ -490,8 +512,9 @@ function web_readable($res) {
         $content = (string) $readability->getContent();
         $title = (string) $readability->getTitle();
     }
-    catch (ParseException $e) {
+    catch (Throwable $e) {
         $content = null;
+        $title = '';
     }
     finally {
         error_reporting($level);
@@ -590,7 +613,7 @@ class web_renderer {
     private static $skip = array (
         'head' => 1, 'script' => 1, 'style' => 1, 'noscript' => 1, 'template' => 1, 'iframe' => 1, 'frame' => 1,
         'svg' => 1, 'math' => 1, 'canvas' => 1, 'object' => 1, 'embed' => 1, 'video' => 1, 'audio' => 1,
-        'form' => 1, 'input' => 1, 'button' => 1, 'select' => 1, 'textarea' => 1, 'nav' => 1, 'aside' => 1
+        'input' => 1, 'button' => 1, 'select' => 1, 'textarea' => 1, 'nav' => 1, 'aside' => 1
     );
     private static $block = array (
         'html' => 1, 'body' => 1, 'p' => 1, 'div' => 1, 'section' => 1, 'article' => 1, 'main' => 1, 'header' => 1,

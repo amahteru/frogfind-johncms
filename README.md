@@ -45,7 +45,7 @@ return array (
 |---|---|---|
 | `engine` | `duckduckgo` | 搜索源：`duckduckgo`、`bing` 或 `searxng` |
 | `region` | `cn-zh` | DuckDuckGo 的地区 |
-| `bing_url` | `https://cn.bing.com` | 必应的地址 |
+| `bing_url` | `https://www.bing.com` | 必应的地址，服务器在国内时可改为 `https://cn.bing.com` |
 | `searxng_url` | 空 | SearXNG 地址，需要在 SearXNG 设置里开启 `json` 格式 |
 | `language` | `zh-CN` | 必应和 SearXNG 的搜索语言 |
 | `login_only` | `true` | 只对登录用户开放 |
