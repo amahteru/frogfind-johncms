@@ -10,6 +10,7 @@ return array (
     'rate_limit' => 30,
     'cache_ttl' => 1800,
     'timeout' => 10,
+    'proxy' => '',
     'max_bytes' => 2097152,
     'image_max_bytes' => 5242880,
     'page_bytes' => 6000,

@@ -50,11 +50,14 @@ return array (
 | `language` | `zh-CN` | 必应和 SearXNG 的搜索语言 |
 | `login_only` | `true` | 只对登录用户开放 |
 | `rate_limit` | `30` | 每个用户每分钟最多抓取几次，`0` 为不限 |
+| `proxy` | 空 | 出网用的 HTTP 代理，例如 `http://127.0.0.1:7890`。留空时直连，也不会使用环境变量里的代理 |
 | `cache_ttl` | `1800` | 缓存秒数 |
 | `page_bytes` | `6000` | 每页正文大约多少字节 |
 | `image_width` | `220` | 压缩后图片的最大宽度 |
 
 超时、大小上限、User-Agent 等其余项见 `config.example.php`。
+
+服务器需要经代理出网时，用 `proxy` 指定 Clash 等代理的 HTTP 端口，不要用 fake-ip 模式：fake-ip 下所有域名都解析到保留地址，网页会无法打开。用了代理时，最终连接的地址由代理解析，模块事先的内网检查只能拦住大部分情况。
 
 ## 协议
 
