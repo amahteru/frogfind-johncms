@@ -7,8 +7,8 @@ require_once 'functions.php';
 
 while (ob_get_level())
     ob_end_clean();
-header_remove('Content-Encoding');
-header_remove('Vary');
+foreach (array ('Content-Encoding', 'Vary', 'Pragma', 'Expires') as $name)
+    header_remove($name);
 
 $url = web_input('u');
 $error = web_access_error();

@@ -168,6 +168,10 @@ function web_fetch($url, $max_bytes = 0) {
     if (!function_exists('curl_init'))
         return array ('error' => '服务器没有开启 curl 扩展');
     $max_bytes = $max_bytes ?: $web['max_bytes'];
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        csrf_token();
+        session_write_close();
+    }
     for ($hop = 0; $hop <= 5; $hop++) {
         $url = web_clean_url($url);
         $parts = parse_url($url);
@@ -190,7 +194,6 @@ function web_fetch($url, $max_bytes = 0) {
             CURLOPT_RESOLVE => filter_var($host, FILTER_VALIDATE_IP) ? array () : array ($host . ':' . $port . ':' . implode(',', $pin)),
             CURLOPT_PROXY => '',
             CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_CONNECTTIMEOUT => min(5, $web['timeout']),
             CURLOPT_TIMEOUT => $web['timeout'],
             CURLOPT_USERAGENT => $web['user_agent'],
@@ -292,6 +295,8 @@ function web_search($q, $first = 0) {
         $url = web_bing_url($a->getAttribute('href'));
         if (!preg_match('~^https?://~i', $url))
             continue;
+        foreach ($xp->query('.//a[contains(@class, "b_algoReadMore")]', $node) as $more)
+            $more->parentNode->removeChild($more);
         $snippet = $xp->query('.//div[contains(@class, "b_caption")]//p | .//p[contains(@class, "b_lineclamp")]', $node)->item(0);
         $results[] = array (
             'title' => trim(preg_replace('~\s+~u', ' ', $a->textContent)),
@@ -317,7 +322,7 @@ function web_article($url) {
     if (isset ($res['error']))
         return $res;
     if ($res['status'] >= 400)
-        return array ('error' => '对方网站返回错误 ' . $res['status']);
+        return array ('error' => '对方网站返回错误 ' . $res['status'], 'link' => $res['url']);
     if (strncmp($res['type'], 'image/', 6) === 0)
         return array ('error' => '这个链接是图片', 'link' => web_image_link($res['url']));
     if (!in_array($res['type'], array ('', 'text/html', 'application/xhtml+xml'), true))
@@ -329,12 +334,14 @@ function web_article($url) {
     $title = '';
     $level = error_reporting(error_reporting() & ~E_DEPRECATED);
     try {
-        $conf = new Configuration();
-        $conf->setFixRelativeURLs(true)->setOriginalURL($res['url'])->setArticleByLine(false);
-        $readability = new Readability($conf);
-        $readability->parse($html);
-        $doc = $readability->getDOMDocument();
-        $title = (string) $readability->getTitle();
+        if (!web_too_deep($html)) {
+            $conf = new Configuration();
+            $conf->setFixRelativeURLs(true)->setOriginalURL($res['url'])->setArticleByLine(false);
+            $readability = new Readability($conf);
+            $readability->parse($html);
+            $doc = $readability->getDOMDocument();
+            $title = (string) $readability->getTitle();
+        }
     }
     catch (Throwable $e) {
     }
@@ -359,16 +366,50 @@ function web_article($url) {
     return $data;
 }
 
+function web_too_deep($html) {
+    preg_match_all('~<(/?)(?!(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|p|li|dt|dd|tr|td|th|thead|tbody|tfoot|option)\b)[a-z][^>]*?(/?)>~i', $html, $tags, PREG_SET_ORDER);
+    $depth = 0;
+    foreach ($tags as $tag) {
+        $depth = max(0, $depth + ($tag[1] !== '' ? -1 : ($tag[2] !== '' ? 0 : 1)));
+        if ($depth > 200)
+            return true;
+    }
+    return false;
+}
+
+function web_split($block, $max) {
+    if (strlen($block) <= $max || strncmp($block, '<p>', 3) !== 0)
+        return array ($block);
+    $parts = array ();
+    $cur = '';
+    $depth = 0;
+    foreach (preg_split('~(<[^>]*>)~', substr($block, 3, -4), -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) as $tok) {
+        if ($tok === '<br/>' && !$depth && strlen($cur) >= $max) {
+            $parts[] = '<p>' . $cur . '</p>';
+            $cur = '';
+            continue;
+        }
+        if ($tok[0] === '<' && $tok !== '<br/>')
+            $depth += $tok[1] === '/' ? -1 : 1;
+        $cur .= $tok;
+    }
+    if (trim(strip_tags($cur)) !== '')
+        $parts[] = '<p>' . $cur . '</p>';
+    return $parts;
+}
+
 function web_paginate($blocks) {
     global $web;
     $pages = array ();
     $cur = '';
-    foreach ($blocks as $block) {
-        if ($cur !== '' && strlen($cur) + strlen($block) > $web['page_bytes']) {
-            $pages[] = $cur;
-            $cur = '';
+    foreach ($blocks as $big) {
+        foreach (web_split($big, $web['page_bytes']) as $block) {
+            if ($cur !== '' && strlen($cur) + strlen($block) > $web['page_bytes']) {
+                $pages[] = $cur;
+                $cur = '';
+            }
+            $cur .= $block;
         }
-        $cur .= $block;
     }
     if ($cur !== '' || !$pages)
         $pages[] = $cur;
@@ -533,7 +574,7 @@ function web_image($url) {
     if (isset ($res['error']))
         return $res;
     $size = $res['status'] < 400 ? @getimagesizefromstring($res['body']) : false;
-    if (!$size || $size[0] < 1 || $size[1] < 1 || $size[0] * $size[1] > 25000000)
+    if (!$size || $size[0] < 1 || $size[1] < 1 || $size[0] * $size[1] > 25000000 || $size[1] * min($size[0], $web['image_width']) / $size[0] > 65500)
         return array ('error' => '无法获取图片');
     $src = @imagecreatefromstring($res['body']);
     if (!$src)
