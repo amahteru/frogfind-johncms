@@ -28,7 +28,7 @@ elseif ($search) {
             '<span class="gray">' . web_esc(web_short_url($item['url'])) . '</span>' .
             ($item['snippet'] !== '' ? '<br/>' . web_esc($item['snippet']) : '') . '</div>';
     }
-    echo $search['results'] ? '<div class="phdr"><small>搜索结果来自 LangSearch</small></div>' : '<div class="menu">没有找到相关结果</div>';
+    echo $search['results'] ? '<div class="phdr"><small>搜索结果来自 Exa</small></div>' : '<div class="menu">没有找到相关结果</div>';
     if ($search['total'] > $kmess)
         echo '<p>' . pagenav('index.php?q=' . rawurlencode($q) . '&amp;', $start, $search['total'], $kmess) . '</p>';
 }

@@ -5,7 +5,7 @@
 ## 功能
 
 - **简化浏览**：由服务器抓取网页并提取正文，转成几 KB 的 XHTML Mobile 页面，长文自动分页，图片压缩成小图。
-- **网页搜索**：搜索结果来自 [LangSearch](https://langsearch.com) 的免费搜索 API。
+- **网页搜索**：搜索结果来自 [Exa](https://exa.ai) 的搜索 API。
 - **安全限制**：禁止访问内网和本机地址，按用户限速。
 
 ## 安装
@@ -14,7 +14,7 @@
 
 1. 把本仓库的全部文件上传到 JohnCMS 根目录下的一个新目录，例如 `web/`。
 2. 确认 `web/cache/` 可写。
-3. 在 [LangSearch](https://langsearch.com) 免费注册，拿到 API key 后写进 `config.php`，见下方配置。
+3. 在 [Exa](https://dashboard.exa.ai) 注册，拿到 API key 后写进 `config.php`，见下方配置。
 
 使用 nginx 时 `.htaccess` 不生效，需要自行禁止访问 `cache/` 和 `vendor/`：
 
@@ -32,14 +32,14 @@ location ~ ^/web/(cache|vendor)/ { deny all; }
 <?php
 
 return array (
-    'langsearch_key' => 'sk-...',
+    'exa_key' => 'exa_sk_...',
     'rate_limit' => 60
 );
 ```
 
 | 项 | 默认值 | 说明 |
 |---|---|---|
-| `langsearch_key` | 空 | LangSearch 的 API key，不填则无法搜索 |
+| `exa_key` | 空 | Exa 的 API key，不填则无法搜索 |
 | `login_only` | `true` | 只对登录用户开放 |
 | `rate_limit` | `30` | 每个用户每分钟最多抓取几次，`0` 为不限 |
 | `cache_ttl` | `1800` | 缓存秒数 |

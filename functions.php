@@ -257,33 +257,33 @@ function web_dom($html) {
 
 function web_search($q) {
     global $web, $start, $kmess;
-    if ($web['langsearch_key'] === '')
-        return array ('error' => '没有设置 LangSearch 的 API key');
+    if ($web['exa_key'] === '')
+        return array ('error' => '没有设置 Exa 的 API key');
     $key = 's' . $q;
     if (!$results = web_cache_get($key)) {
         if (!web_rate_ok())
             return array ('error' => '请求太频繁，请稍后再试');
-        $res = web_fetch('https://api.langsearch.com/v1/web-search', 0,
-            json_encode(array ('query' => $q, 'count' => 20), JSON_UNESCAPED_UNICODE),
-            array ('Authorization: Bearer ' . $web['langsearch_key'], 'Content-Type: application/json'));
+        $res = web_fetch('https://api.exa.ai/search', 0,
+            json_encode(array ('query' => $q, 'contents' => array ('highlights' => true)), JSON_UNESCAPED_UNICODE),
+            array ('Authorization: Bearer ' . $web['exa_key'], 'Content-Type: application/json'));
         if (isset ($res['error']))
             return $res;
         if ($res['status'] === 401 || $res['status'] === 403)
-            return array ('error' => 'LangSearch 的 API key 无效');
-        if ($res['status'] === 429)
-            return array ('error' => '今天的搜索额度已用完，请稍后再试');
+            return array ('error' => 'Exa 的 API key 无效');
+        if ($res['status'] === 402)
+            return array ('error' => '本月的搜索额度已用完');
         $json = json_decode($res['body'], true);
-        if ($res['status'] !== 200 || !isset ($json['data']) || !is_array($json['data']))
+        if ($res['status'] !== 200 || !isset ($json['results']) || !is_array($json['results']))
             return array ('error' => '搜索服务暂时不可用，请稍后再试');
         $results = array ();
-        foreach ($json['data']['webPages']['value'] ?? array () as $item) {
+        foreach ($json['results'] as $item) {
             $url = is_string($item['url'] ?? null) ? $item['url'] : '';
             if (!preg_match('~^https?://~i', $url))
                 continue;
             $results[] = array (
-                'title' => trim(preg_replace('~\s+~u', ' ', (string) ($item['name'] ?? ''))),
+                'title' => trim(preg_replace('~\s+~u', ' ', (string) ($item['title'] ?? ''))),
                 'url' => $url,
-                'snippet' => mb_strimwidth(trim(preg_replace('~\s+~u', ' ', (string) ($item['snippet'] ?? ''))), 0, 200, '…', 'UTF-8')
+                'snippet' => mb_strimwidth(trim(preg_replace(array ('~!?\[([^\]]*)\]\([^)]*\)~', '~^#+|[*|`]|-{3,}~m', '~\s+~u'), array ('$1', ' ', ' '), (string) ($item['highlights'][0] ?? ''))), 0, 200, '…', 'UTF-8')
             );
         }
         $results = array ('list' => $results);
