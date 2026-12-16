@@ -264,7 +264,7 @@ function web_search($q) {
         if (!web_rate_ok())
             return array ('error' => '请求太频繁，请稍后再试');
         $res = web_fetch('https://api.exa.ai/search', 0,
-            json_encode(array ('query' => $q, 'contents' => array ('highlights' => true)), JSON_UNESCAPED_UNICODE),
+            json_encode(array ('query' => $q, 'numResults' => 20, 'contents' => array ('highlights' => true)), JSON_UNESCAPED_UNICODE),
             array ('Authorization: Bearer ' . $web['exa_key'], 'Content-Type: application/json'));
         if (isset ($res['error']))
             return $res;
