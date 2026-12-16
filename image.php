@@ -11,9 +11,7 @@ foreach (array ('Content-Encoding', 'Vary', 'Pragma', 'Expires') as $name)
     header_remove($name);
 
 $url = web_input('u');
-$error = web_access_error();
-if (!$error && !preg_match('~^https?://~i', $url))
-    $error = '图片地址无效';
+$error = preg_match('~^https?://~i', $url) ? false : '图片地址无效';
 $image = false;
 if (!$error) {
     $image = web_image($url);

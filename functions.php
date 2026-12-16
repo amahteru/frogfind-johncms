@@ -9,16 +9,20 @@ use fivefilters\Readability\Readability;
 
 $web = array_merge(require __DIR__ . '/config.example.php', is_file(__DIR__ . '/config.php') ? require __DIR__ . '/config.php' : array ());
 
+if ($web['login_only'] && !$user_id) {
+    $textl = '网页浏览';
+    require_once '../incfiles/head.php';
+    echo '<div class="rmenu"><p>网页浏览仅对<a href="../login.php">已登录</a>用户开放</p></div>';
+    require_once '../incfiles/end.php';
+    exit;
+}
+
 function web_esc($str) {
     return htmlspecialchars((string) $str, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-function web_read_link($url, $page = 1, $back = '') {
-    return 'read.php?u=' . rawurlencode($url) . ($page > 1 ? '&amp;page=' . $page : '') . ($back !== '' ? '&amp;' . $back : '');
-}
-
-function web_back($q, $n) {
-    return $q !== '' ? 'q=' . rawurlencode($q) . ($n > 1 ? '&amp;n=' . $n : '') : '';
+function web_read_link($url, $q = '', $n = 0) {
+    return 'read.php?u=' . rawurlencode($url) . ($q !== '' ? '&amp;q=' . rawurlencode($q) . ($n ? '&amp;n=' . $n : '') : '');
 }
 
 function web_image_link($url) {
@@ -30,13 +34,6 @@ function web_input($name) {
         return '';
     $str = to_utf8((string) $_GET[$name]);
     return $str === false ? '' : trim(mb_substr($str, 0, 2000));
-}
-
-function web_access_error() {
-    global $web, $user_id;
-    if ($web['login_only'] && !$user_id)
-        return '网页浏览仅对<a href="../login.php">已登录</a>用户开放';
-    return false;
 }
 
 function web_search_form($q = '') {
@@ -261,8 +258,8 @@ function web_dom($html) {
     return $doc;
 }
 
-function web_search($q, $first = 0) {
-    global $web;
+function web_search($q) {
+    global $web, $start, $kmess;
     if ($web['langsearch_key'] === '')
         return array ('error' => '没有设置 LangSearch 的 API key');
     $key = 's' . $q;
@@ -295,10 +292,9 @@ function web_search($q, $first = 0) {
         $results = array ('list' => $results);
         web_cache_set($key, $results);
     }
-    $first = max(0, $first);
     return array (
-        'results' => array_slice($results['list'], $first, 10),
-        'next' => count($results['list']) > $first + 10 ? $first + 10 : 0
+        'results' => array_slice($results['list'], $start, $kmess),
+        'total' => count($results['list'])
     );
 }
 
@@ -405,16 +401,6 @@ function web_paginate($blocks) {
     if ($cur !== '' || !$pages)
         $pages[] = $cur;
     return $pages;
-}
-
-function web_page_nav($url, $page, $total, $back) {
-    $out = array ();
-    if ($page > 1)
-        $out[] = '<a href="' . web_read_link($url, $page - 1, $back) . '">上一页</a>';
-    $out[] = $page . '/' . $total;
-    if ($page < $total)
-        $out[] = '<a href="' . web_read_link($url, $page + 1, $back) . '">下一页</a>';
-    return implode(' | ', $out);
 }
 
 class web_render {

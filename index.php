@@ -7,11 +7,9 @@ require_once '../incfiles/core.php';
 require_once 'functions.php';
 
 $q = mb_substr(web_input('q'), 0, 200);
-$next = (int) web_input('n');
-$error = web_access_error();
-$search = false;
-if (!$error && $q !== '') {
-    $search = web_search($q, $next);
+$error = $search = false;
+if ($q !== '') {
+    $search = web_search($q);
     if (isset ($search['error']))
         $error = $search['error'];
 }
@@ -28,12 +26,12 @@ elseif ($search) {
     if (!$search['results'])
         echo '<div class="menu">没有找到相关结果</div>';
     foreach ($search['results'] as $item) {
-        echo '<div class="menu"><a href="' . web_read_link($item['url'], 1, web_back($q, $next)) . '">' . web_esc($item['title'] !== '' ? $item['title'] : $item['url']) . '</a><br/>' .
+        echo '<div class="menu"><a href="' . web_read_link($item['url'], $q, $start) . '">' . web_esc($item['title'] !== '' ? $item['title'] : $item['url']) . '</a><br/>' .
             '<span class="gray">' . web_esc(web_short_url($item['url'])) . '</span>' .
             ($item['snippet'] !== '' ? '<br/>' . web_esc($item['snippet']) : '') . '</div>';
     }
-    if ($search['next'])
-        echo '<div class="phdr"><a href="index.php?' . web_back($q, $search['next']) . '">下一页</a></div>';
+    if ($search['total'] > $kmess)
+        echo '<p>' . pagenav('index.php?q=' . rawurlencode($q) . '&amp;', $start, $search['total'], $kmess) . '</p>';
 }
 else {
     echo '<div class="phdr"><b>直接打开网址</b></div>';
