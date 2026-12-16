@@ -23,20 +23,18 @@ if ($error) {
     echo display_error($error);
 }
 elseif ($search) {
-    if (!$search['results'])
-        echo '<div class="menu">没有找到相关结果</div>';
     foreach ($search['results'] as $item) {
         echo '<div class="menu"><a href="' . web_read_link($item['url'], $q, $start) . '">' . web_esc($item['title'] !== '' ? $item['title'] : $item['url']) . '</a><br/>' .
             '<span class="gray">' . web_esc(web_short_url($item['url'])) . '</span>' .
             ($item['snippet'] !== '' ? '<br/>' . web_esc($item['snippet']) : '') . '</div>';
     }
+    echo $search['results'] ? '<div class="phdr"><small>搜索结果来自 LangSearch</small></div>' : '<div class="menu">没有找到相关结果</div>';
     if ($search['total'] > $kmess)
         echo '<p>' . pagenav('index.php?q=' . rawurlencode($q) . '&amp;', $start, $search['total'], $kmess) . '</p>';
 }
 else {
-    echo '<div class="phdr"><b>直接打开网址</b></div>';
+    echo '<div class="phdr"><b>访问网址</b></div>';
     echo web_url_form();
 }
-echo '<div class="menu"><span class="gray">搜索结果来自 LangSearch</span></div>';
 
 require_once '../incfiles/end.php';
