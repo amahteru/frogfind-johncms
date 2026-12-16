@@ -24,16 +24,16 @@ require_once '../incfiles/head.php';
 echo '<div class="phdr"><a href="index.php"><b>网页搜索</b></a>' . ($q !== '' ? ' | <a href="index.php?q=' . rawurlencode($q) . '&amp;start=' . $n . '">返回结果</a>' : '') . ' | 网页浏览</div>';
 echo web_url_form($url);
 if ($error) {
-    echo display_error($error, isset ($article['link']) ? '<a href="' . web_esc($article['link']) . '">直接打开这个链接</a>' : '');
+    echo display_error($error, isset ($article['link']) ? '<a href="' . web_esc($article['link']) . '">访问原网址</a>' : '');
 }
 else {
     $total = count($article['pages']);
     $start = min($start, $total - 1);
     echo '<div class="phdr"><b>' . web_esc($article['title']) . '</b></div>';
     echo '<div class="menu">' . ($article['pages'][$start] !== '' ? $article['pages'][$start] : '这个页面没有可以显示的内容') . '</div>';
+    echo '<div class="phdr"><a href="' . web_esc($article['url']) . '">访问原网址</a></div>';
     if ($total > 1)
         echo '<p>' . pagenav(web_read_link($url, $q, $n) . '&amp;', $start, $total, 1) . '</p>';
-    echo '<div class="menu"><a href="' . web_esc($article['url']) . '">访问原网页</a></div>';
 }
 
 require_once '../incfiles/end.php';

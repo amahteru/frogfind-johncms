@@ -307,7 +307,7 @@ function web_article($url) {
     if ($res['status'] >= 400)
         return array ('error' => '对方网站返回错误 ' . $res['status'], 'link' => $res['url']);
     if (strncmp($res['type'], 'image/', 6) === 0)
-        return array ('error' => '这个链接是图片', 'link' => web_image_link($res['url']));
+        return array ('error' => '这个链接是图片', 'link' => $res['url']);
     if (!in_array($res['type'], array ('', 'text/html', 'application/xhtml+xml'), true))
         return array ('error' => '这个链接不是网页（' . web_esc($res['type']) . '）', 'link' => $res['url']);
     $html = web_to_utf8($res['body'], $res['content_type']);
