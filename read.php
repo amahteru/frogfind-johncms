@@ -12,7 +12,6 @@ $n = (int) web_input('n');
 if ($url !== '' && !preg_match('~^[a-z][a-z0-9+.-]*://~i', $url))
     $url = 'http://' . $url;
 $error = $url === '' ? '请输入网址' : false;
-$article = false;
 if (!$error) {
     $article = web_article($url);
     if (isset ($article['error']))

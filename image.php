@@ -12,7 +12,6 @@ foreach (array ('Content-Encoding', 'Vary', 'Pragma', 'Expires') as $name)
 
 $url = web_input('u');
 $error = preg_match('~^https?://~i', $url) ? false : '图片地址无效';
-$image = false;
 if (!$error) {
     $image = web_image($url);
     if (isset ($image['error']))
@@ -28,11 +27,5 @@ if ($error) {
 
 header('Content-Type: image/jpeg');
 header('Cache-Control: private, max-age=86400');
-if (isset ($image['file'])) {
-    header('Content-Length: ' . filesize($image['file']));
-    readfile($image['file']);
-}
-else {
-    header('Content-Length: ' . strlen($image['data']));
-    echo $image['data'];
-}
+header('Content-Length: ' . strlen($image['data']));
+echo $image['data'];

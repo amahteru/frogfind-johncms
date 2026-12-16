@@ -30,10 +30,7 @@ function web_image_link($url) {
 }
 
 function web_input($name) {
-    if (!isset ($_GET[$name]))
-        return '';
-    $str = to_utf8((string) $_GET[$name]);
-    return $str === false ? '' : trim(mb_substr($str, 0, 2000));
+    return trim(mb_substr((string) to_utf8($_GET[$name] ?? ''), 0, 2000));
 }
 
 function web_search_form($q = '') {
@@ -542,7 +539,7 @@ function web_image($url) {
     global $web;
     $file = web_cache_file('i' . $url, 'jpg');
     if (is_file($file) && filemtime($file) >= time() - max($web['cache_ttl'], 86400))
-        return array ('file' => $file);
+        return array ('data' => file_get_contents($file));
     if (!web_rate_ok())
         return array ('error' => '请求太频繁，请稍后再试');
     $res = web_fetch($url, $web['image_max_bytes']);
