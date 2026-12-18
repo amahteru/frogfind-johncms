@@ -10,9 +10,9 @@ use fivefilters\Readability\Readability;
 $web = array_merge(require __DIR__ . '/config.example.php', is_file(__DIR__ . '/config.php') ? require __DIR__ . '/config.php' : array ());
 
 if ($web['login_only'] && !$user_id) {
-    $textl = '网页浏览';
+    $textl = '网页搜索';
     require_once '../incfiles/head.php';
-    echo '<div class="rmenu"><p>网页浏览仅对<a href="../login.php">已登录</a>用户开放</p></div>';
+    echo '<div class="rmenu"><p>网页搜索仅对<a href="../login.php">已登录</a>用户开放</p></div>';
     require_once '../incfiles/end.php';
     exit;
 }
