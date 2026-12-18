@@ -30,7 +30,7 @@ function web_image_link($url) {
 }
 
 function web_input($name) {
-    return trim(mb_substr((string) to_utf8($_GET[$name] ?? ''), 0, 2000));
+    return trim((string) to_utf8($_GET[$name] ?? ''));
 }
 
 function web_search_form($q = '') {
@@ -61,8 +61,7 @@ function web_cache_get($key) {
     $file = web_cache_file($key);
     if (!is_file($file) || filemtime($file) < time() - $web['cache_ttl'])
         return false;
-    $data = json_decode((string) @file_get_contents($file), true);
-    return is_array($data) ? $data : false;
+    return json_decode(file_get_contents($file), true);
 }
 
 function web_cache_set($key, $data) {
@@ -75,7 +74,7 @@ function web_cache_clean() {
     if (mt_rand(1, 100) !== 1)
         return;
     $expire = time() - max($web['cache_ttl'], 86400);
-    foreach (array_merge(glob(__DIR__ . '/cache/*.json') ?: array (), glob(__DIR__ . '/cache/*.jpg') ?: array ()) as $file) {
+    foreach (glob(__DIR__ . '/cache/*') ?: array () as $file) {
         if (filemtime($file) < $expire)
             @unlink($file);
     }
@@ -100,7 +99,6 @@ function web_rate_ok() {
     ftruncate($fp, 0);
     rewind($fp);
     fwrite($fp, json_encode($list));
-    flock($fp, LOCK_UN);
     fclose($fp);
     return $ok;
 }
@@ -169,7 +167,7 @@ function web_fetch($url, $max_bytes = 0, $post = null, $headers = array ()) {
         $url = web_clean_url($url);
         $parts = parse_url($url);
         $scheme = strtolower($parts['scheme'] ?? '');
-        if (!$parts || !isset ($parts['host']) || ($scheme !== 'http' && $scheme !== 'https') || isset ($parts['user']))
+        if (!isset ($parts['host']) || ($scheme !== 'http' && $scheme !== 'https') || isset ($parts['user']))
             return array ('error' => '网址无效');
         $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
         if ($port !== 80 && $port !== 443)
@@ -186,7 +184,6 @@ function web_fetch($url, $max_bytes = 0, $post = null, $headers = array ()) {
         curl_setopt_array($ch, array (
             CURLOPT_RESOLVE => filter_var($host, FILTER_VALIDATE_IP) ? array () : array ($host . ':' . $port . ':' . implode(',', $pin)),
             CURLOPT_PROXY => '',
-            CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_CONNECTTIMEOUT => min(5, $web['timeout']),
             CURLOPT_TIMEOUT => $web['timeout'],
             CURLOPT_USERAGENT => $web['user_agent'],
@@ -203,7 +200,6 @@ function web_fetch($url, $max_bytes = 0, $post = null, $headers = array ()) {
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $type = (string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
         $next = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
-        unset ($ch);
         if (strlen($body) > $max_bytes)
             return array ('error' => '内容太大，无法显示', 'link' => $url);
         if ($ok === false)
@@ -249,7 +245,7 @@ function web_to_utf8($str, $content_type) {
 function web_dom($html) {
     $doc = new DOMDocument();
     $prev = libxml_use_internal_errors(true);
-    $doc->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_COMPACT);
+    $doc->loadHTML('<?xml encoding="UTF-8">' . $html);
     libxml_clear_errors();
     libxml_use_internal_errors($prev);
     return $doc;
@@ -311,13 +307,11 @@ function web_article($url) {
     if (!in_array($res['type'], array ('', 'text/html', 'application/xhtml+xml'), true))
         return array ('error' => '这个链接不是网页（' . web_esc($res['type']) . '）', 'link' => $res['url']);
     $html = web_to_utf8($res['body'], $res['content_type']);
-    if (substr_count($html, '<') > 60000)
-        return array ('error' => '网页太复杂，无法提取正文', 'link' => $res['url']);
     $doc = null;
     $title = '';
     $level = error_reporting(error_reporting() & ~E_DEPRECATED);
     try {
-        if (!web_too_deep($html)) {
+        if (substr_count($html, '<') <= 60000 && !web_too_deep($html)) {
             $conf = new Configuration();
             $conf->setFixRelativeURLs(true)->setOriginalURL($res['url'])->setArticleByLine(false);
             $readability = new Readability($conf);
@@ -338,7 +332,6 @@ function web_article($url) {
     }
     $render = new web_render();
     $render->box($doc);
-    $render->end();
     $title = trim(preg_replace('~\s+~u', ' ', $title));
     $data = array (
         'url' => $res['url'],
@@ -377,8 +370,7 @@ function web_split($block, $max) {
             $depth += $tok[1] === '/' ? -1 : 1;
         $cur .= $tok;
     }
-    if (trim(strip_tags($cur)) !== '')
-        $parts[] = '<p>' . $cur . '</p>';
+    $parts[] = '<p>' . $cur . '</p>';
     return $parts;
 }
 
@@ -415,7 +407,7 @@ class web_render {
     );
     private static $skip = array (
         'head' => 1, 'script' => 1, 'style' => 1, 'noscript' => 1, 'template' => 1, 'iframe' => 1, 'svg' => 1,
-        'math' => 1, 'canvas' => 1, 'object' => 1, 'embed' => 1, 'video' => 1, 'audio' => 1, 'input' => 1,
+        'math' => 1, 'canvas' => 1, 'object' => 1, 'video' => 1, 'audio' => 1,
         'button' => 1, 'select' => 1, 'textarea' => 1, 'nav' => 1, 'aside' => 1
     );
 
@@ -527,10 +519,7 @@ class web_render {
         if (!$parent instanceof DOMElement || strtolower($parent->nodeName) !== 'ol')
             return '· ';
         $n = is_numeric($parent->getAttribute('start')) ? (int) $parent->getAttribute('start') : 1;
-        for ($prev = $node->previousSibling; $prev; $prev = $prev->previousSibling) {
-            if ($prev instanceof DOMElement && strtolower($prev->nodeName) === 'li')
-                $n++;
-        }
+        $parent->setAttribute('start', $n + 1);
         return $n . '. ';
     }
 }

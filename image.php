@@ -7,21 +7,15 @@ require_once 'functions.php';
 
 while (ob_get_level())
     ob_end_clean();
-foreach (array ('Content-Encoding', 'Vary', 'Pragma', 'Expires') as $name)
+foreach (array ('Pragma', 'Expires') as $name)
     header_remove($name);
 
-$url = web_input('u');
-$error = preg_match('~^https?://~i', $url) ? false : '图片地址无效';
-if (!$error) {
-    $image = web_image($url);
-    if (isset ($image['error']))
-        $error = $image['error'];
-}
+$image = web_image(web_input('u'));
 
-if ($error) {
+if (isset ($image['error'])) {
     header('HTTP/1.1 404 Not Found');
     header('Content-Type: text/plain; charset=utf-8');
-    echo strip_tags($error);
+    echo $image['error'];
     exit;
 }
 
